@@ -286,6 +286,15 @@ function extractSessionPermissionMode(
 	return undefined;
 }
 
+/** `message.usage` of an assistant stream message, else null. */
+function assistantUsage(message: unknown): Record<string, unknown> | null {
+	const m = message as {
+		type?: string;
+		message?: { usage?: Record<string, unknown> };
+	};
+	return m.type === "assistant" && m.message?.usage ? m.message.usage : null;
+}
+
 function parseEffort(value: string | undefined): ClaudeEffort | undefined {
 	if (value && (VALID_EFFORT_LEVELS as readonly string[]).includes(value)) {
 		return value as ClaudeEffort;
@@ -760,6 +769,9 @@ export class ClaudeSessionManager implements SessionManager {
 		let bgDrainSettledByGrace = false;
 		let deferredCompletedResult: SDKMessage | null = null;
 		let turnEnded = false;
+		// Last model call's usage: the context-circle fallback when the
+		// result has no per-call `iterations` (local models).
+		let lastCallUsage: Record<string, unknown> | null = null;
 		// Set on the first `result` that belongs to THIS turn (anything but a
 		// stale resume-prelude result — see `isStaleResumeNotificationResult`).
 		let ownResultSeen = false;
@@ -785,7 +797,11 @@ export class ClaudeSessionManager implements SessionManager {
 			clearBgDrainTimer();
 			clearContinuationGraceTimer();
 			emitter.passthrough(requestId, terminalResult);
-			const meta = buildClaudeStoredMeta(terminalResult, model ?? "");
+			const meta = buildClaudeStoredMeta(
+				terminalResult,
+				model ?? "",
+				lastCallUsage,
+			);
 			if (meta) {
 				emitter.contextUsageUpdated(requestId, sessionId, JSON.stringify(meta));
 			}
@@ -885,6 +901,8 @@ export class ClaudeSessionManager implements SessionManager {
 			let fastModeNoticeEmitted = false;
 			for await (const message of q) {
 				meterStream?.(message);
+				const callUsage = assistantUsage(message);
+				if (callUsage) lastCallUsage = callUsage;
 				// stopSession already emitted the terminal `aborted` and tore the
 				// session down. The new SDK keeps the child alive ~2s after abort,
 				// so the iterator can still drain buffered events — even a natural
@@ -952,7 +970,11 @@ export class ClaudeSessionManager implements SessionManager {
 				// per turn) and do NOT end the turn — must intercept before the
 				// unconditional passthrough below.
 				if (isBackgroundPauseResult(message)) {
-					const meta = buildClaudeStoredMeta(message, model ?? "");
+					const meta = buildClaudeStoredMeta(
+						message,
+						model ?? "",
+						lastCallUsage,
+					);
 					if (meta) {
 						emitter.contextUsageUpdated(
 							requestId,
@@ -1021,7 +1043,11 @@ export class ClaudeSessionManager implements SessionManager {
 				if (isCompletedResult(message) && pendingBgTasks.size > 0) {
 					deferredCompletedResult = message;
 					ensureBgDrainTimer();
-					const meta = buildClaudeStoredMeta(message, model ?? "");
+					const meta = buildClaudeStoredMeta(
+						message,
+						model ?? "",
+						lastCallUsage,
+					);
 					if (meta) {
 						emitter.contextUsageUpdated(
 							requestId,

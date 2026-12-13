@@ -377,3 +377,18 @@ describe("buildCodexStoredMeta", () => {
 		expect(meta?.modelId).toBe("");
 	});
 });
+
+describe("buildClaudeStoredMeta without iterations", () => {
+	it("uses the last call's usage instead of the turn total", () => {
+		const result = {
+			usage: { input_tokens: 170_000, output_tokens: 2_000 },
+			modelUsage: { "helmor-local": { contextWindow: 200_704 } },
+		};
+		const meta = buildClaudeStoredMeta(result, "helmor-local", {
+			input_tokens: 300,
+			cache_read_input_tokens: 15_000,
+			output_tokens: 100,
+		});
+		expect(meta?.usedTokens).toBe(15_400);
+	});
+});
