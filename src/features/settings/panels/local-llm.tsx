@@ -517,11 +517,7 @@ export function LocalLlmPanel({
 								id: customOverrideKey ?? `custom:${customPathValue}`,
 								modelMaxContextTokens: customInspect.contextLength,
 								kvBytesPerToken: customInspect.kvBytesPerToken,
-								// We don't track the GGUF size in inspect (it's not
-								// in the header). Pass 0 so the fit estimate is
-								// slightly generous; llama-server caps allocation
-								// itself so this can't OOM.
-								modelBytes: 0,
+								modelBytes: customInspect.modelBytes,
 							}}
 							totalRamGb={hardwareQuery.data?.totalRamGb ?? null}
 							currentTokens={contextTokensForCustom}
@@ -540,7 +536,9 @@ export function LocalLlmPanel({
 								id: selectedEntry.id,
 								modelMaxContextTokens: catalogInspect.contextLength,
 								kvBytesPerToken: catalogInspect.kvBytesPerToken,
-								modelBytes: localLlmEntryTotalBytes(selectedEntry),
+								modelBytes:
+									catalogInspect.modelBytes ||
+									localLlmEntryTotalBytes(selectedEntry),
 							}}
 							totalRamGb={hardwareQuery.data?.totalRamGb ?? null}
 							currentTokens={contextTokensForSelected}
@@ -948,10 +946,16 @@ function QuantBadge({ quant }: { quant: string }) {
 }
 
 const GB = 1_073_741_824; // 1024 ** 3
-const TIGHT_RAM_FRACTION = 0.7;
-const OVER_RAM_FRACTION = 0.9;
+// Model + chat memory vs total RAM. macOS and other apps need some too:
+// past ~85% it gets slow; past 100% the model may fail to start.
+const TIGHT_RAM_FRACTION = 0.85;
+const OVER_RAM_FRACTION = 1.0;
 const CONTEXT_STEP = 4096;
 const MIN_CONTEXT_TOKENS = 4096;
+
+function gbNumber(bytes: number): string {
+	return (bytes / GB).toFixed(1);
+}
 
 function snapContext(value: number, max: number): number {
 	const snapped = Math.round(value / CONTEXT_STEP) * CONTEXT_STEP;
@@ -973,9 +977,8 @@ type ContextSelectorTarget = {
 	id: string;
 	modelMaxContextTokens: number;
 	kvBytesPerToken: number;
-	/// Bytes of weights on disk. Catalog reports it from the entry; for
-	/// custom paths the caller passes 0 (we under-estimate footprint but
-	/// never over-budget — llama-server caps allocation anyway).
+	/// Bytes of weights on disk (every shard). The weights stay in memory
+	/// the whole time the model runs, so they count against RAM.
 	modelBytes: number;
 };
 
@@ -1027,7 +1030,9 @@ function ContextSelector({
 				? "text-amber-600 dark:text-amber-400"
 				: "text-muted-foreground";
 	const canReset = pending !== null ? true : currentTokens !== defaultTokens;
-	const canApply = hasPending && fit !== "over";
+	// Over-RAM is a warning, not a block: macOS pages model weights from
+	// disk, so some setups still run (slower) past the estimate.
+	const canApply = hasPending;
 
 	// CSS grid with explicit column widths. Every left-side slot is
 	// fixed so dragging the slider only swaps text inside slots —
@@ -1092,15 +1097,23 @@ function ContextSelector({
 			</span>
 
 			{/* Memory readout — `auto` column + `whitespace-nowrap` so the
-			    string is always shown in full. Compact format drops the
-			    redundant middle "GB" so "KV 12.9 GB · 33.9/48 GB" reads
-			    cleanly. Color carries the fit state (no extra warn text
-			    so the width doesn't change character by character). */}
-			<span className={cn("whitespace-nowrap tabular-nums", fitColor)}>
-				<I18nText source="kv" /> {formatBytes(kvBytes)}
-				{totalRamGb
-					? ` · ${formatBytes(totalBytes).replace(" GB", "")}/${totalRamGb} GB`
-					: ""}
+			    string is always shown in full: "Model 26.7 + chat 6.3 =
+			    33.0/32 GB". The model's weights and the chat memory (KV
+			    cache) both live in RAM. Color carries the fit state; the
+			    title explains it. */}
+			<span
+				className={cn("whitespace-nowrap tabular-nums", fitColor)}
+				title={
+					fit === "over"
+						? t("localLlmMemoryOver")
+						: fit === "tight"
+							? t("localLlmMemoryTight")
+							: undefined
+				}
+			>
+				<I18nText source="localLlmMemoryModel" /> {gbNumber(target.modelBytes)}{" "}
+				+ <I18nText source="localLlmMemoryChat" /> {gbNumber(kvBytes)}
+				{totalRamGb ? ` = ${gbNumber(totalBytes)}/${totalRamGb} GB` : " GB"}
 			</span>
 
 			{/* `1fr` spacer absorbs leftover width so buttons stick to

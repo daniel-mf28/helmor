@@ -2942,6 +2942,8 @@ export type LocalLlmModelInspection = {
 	name: string | null;
 	contextLength: number;
 	kvBytesPerToken: number;
+	/** Bytes on disk across every shard: the memory the weights need. */
+	modelBytes: number;
 	defaultContextTokens: number;
 };
 

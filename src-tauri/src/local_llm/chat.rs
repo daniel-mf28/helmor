@@ -40,7 +40,7 @@ impl Manager {
                 "max_tokens": CHAT_MAX_TOKENS,
                 // Titles must stay short even when Settings > Local LLM >
                 // Thinking is on: the reasoning would eat the token budget.
-                "chat_template_kwargs": no_thinking_kwargs()
+                "chat_template_kwargs": self.no_thinking_kwargs()
             }))
             .send()
             .context("call Local LLM chat endpoint")?;
@@ -147,15 +147,18 @@ mod tests {
     }
 }
 
-fn no_thinking_kwargs() -> serde_json::Value {
-    serde_json::from_str(super::manager::NO_THINKING_TEMPLATE_KWARGS).unwrap_or_default()
+impl Manager {
+    /// Thinking-off kwargs matching the running model's chat template.
+    fn no_thinking_kwargs(&self) -> serde_json::Value {
+        self.server_no_thinking_kwargs()
+    }
 }
 
 #[cfg(test)]
 mod no_thinking_tests {
     #[test]
     fn title_requests_force_thinking_off() {
-        let kwargs = super::no_thinking_kwargs();
+        let kwargs = super::Manager::default().no_thinking_kwargs();
         assert_eq!(kwargs["reasoning_effort"], "none");
         assert_eq!(kwargs["enable_thinking"], false);
     }

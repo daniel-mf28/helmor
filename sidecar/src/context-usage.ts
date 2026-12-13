@@ -71,6 +71,10 @@ function selectClaudeModelUsage(
 export function buildClaudeStoredMeta(
 	result: unknown,
 	modelId: string,
+	/** Usage of the turn's last model call, seen on the stream. Used when
+	 *  the result carries no `iterations` (e.g. llama-server for local
+	 *  models), where top-level `usage` sums every call of the turn. */
+	lastCallUsage?: Record<string, unknown> | null,
 ): StoredContextUsageMeta | null {
 	const root = (result ?? {}) as Record<string, unknown>;
 	const usage = (root.usage ?? null) as Record<string, unknown> | null;
@@ -83,6 +87,7 @@ export function buildClaudeStoredMeta(
 	const source =
 		pickLastMessageIteration(usage.iterations) ??
 		pickLastMessageIteration(root.iterations) ??
+		lastCallUsage ??
 		usage;
 	const used =
 		num(source.input_tokens) +

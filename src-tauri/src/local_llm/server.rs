@@ -207,14 +207,33 @@ fn pipe_child_logs(tag: &'static str, child: &mut Child) -> Arc<Mutex<Option<Str
                     .map_while(std::result::Result::ok)
                 {
                     tracing::debug!(tag, "stderr: {line}");
-                    if !line.trim().is_empty() {
-                        *last_stderr_clone.lock().unwrap_or_else(|p| p.into_inner()) = Some(line);
+                    let mut slot = last_stderr_clone.lock().unwrap_or_else(|p| p.into_inner());
+                    if should_record_stderr(slot.as_deref(), &line) {
+                        *slot = Some(line);
                     }
                 }
             })
             .ok();
     }
     last_stderr
+}
+
+/// Keep the first error line once one appears (later lines are generic
+/// "exiting…" noise); until then, keep the latest non-empty line.
+fn should_record_stderr(current: Option<&str>, line: &str) -> bool {
+    let is_error = |l: &str| l.to_ascii_lowercase().contains("error");
+    !line.trim().is_empty() && !current.is_some_and(is_error)
+}
+
+/// Startup failure text, with a plain explanation for known causes.
+fn explain_startup_error(stderr: &str) -> String {
+    if let Some(rest) = stderr.split("unknown model architecture:").nth(1) {
+        let arch = rest.trim().trim_matches('\'');
+        return format!(
+            "This model ({arch}) is newer than Helmor's built-in model engine supports. Update Helmor or pick another model. ({stderr})"
+        );
+    }
+    stderr.to_string()
 }
 
 fn wait_for_server(
@@ -246,6 +265,7 @@ fn wait_for_server(
                     .unwrap_or_else(|p| p.into_inner())
                     .clone()
                     .unwrap_or_else(|| "no stderr captured".to_string());
+                let stderr_tail = explain_startup_error(&stderr_tail);
                 anyhow::bail!("llama-server exited early (status {status}): {stderr_tail}");
             }
             Ok(None) => {}
@@ -319,4 +339,32 @@ fn is_llama_server_pid(pid: i32) -> bool {
     }
     let cmd = String::from_utf8_lossy(&output.stdout);
     cmd.contains("llama-server")
+}
+
+#[cfg(test)]
+mod stderr_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_first_error_line_over_later_noise() {
+        assert!(should_record_stderr(None, "W deprecated flag"));
+        assert!(should_record_stderr(
+            Some("W deprecated flag"),
+            "E error loading model: x"
+        ));
+        assert!(!should_record_stderr(
+            Some("E error loading model: x"),
+            "E exiting"
+        ));
+        assert!(!should_record_stderr(Some("W x"), "   "));
+    }
+
+    #[test]
+    fn explains_unknown_architecture() {
+        let msg = explain_startup_error(
+            "E llama_model_load: error loading model: unknown model architecture: 'qwen4exp'",
+        );
+        assert!(msg.starts_with("This model (qwen4exp) is newer than"));
+        assert_eq!(explain_startup_error("E out of memory"), "E out of memory");
+    }
 }

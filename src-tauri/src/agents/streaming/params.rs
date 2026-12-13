@@ -135,6 +135,7 @@ pub fn build_send_message_params(input: BuildSendMessageParamsInput<'_>) -> Valu
                 local_agent_settings(local.instruction_excludes),
             );
             obj.insert("claudeConfigDir".to_string(), Value::from(local.config_dir));
+            apply_local_context_saver(obj, local.endpoint.context_tokens);
         }
         return params;
     }
@@ -158,6 +159,18 @@ pub fn build_send_message_params(input: BuildSendMessageParamsInput<'_>) -> Valu
         }
     }
     params
+}
+
+/// Caps tool output for the local window (see [`super::local_context`]).
+fn apply_local_context_saver(obj: &mut serde_json::Map<String, Value>, context_tokens: u32) {
+    use super::local_context;
+    let budgets = local_context::Budgets::for_window(context_tokens);
+    if let Some(Value::Object(env)) = obj.get_mut("claudeEnvironment") {
+        local_context::insert_env(env, budgets);
+    }
+    if let Some(settings) = obj.get_mut("claudeSettings") {
+        local_context::insert_settings(settings, budgets);
+    }
 }
 
 /// Environment that points the Claude agent at the on-device model and keeps
@@ -193,7 +206,7 @@ pub fn local_agent_env(
     {
         env.insert(key.to_string(), Value::from("1"));
     }
-    let pairs: [(&str, &str); 19] = [
+    let pairs: [(&str, &str); 20] = [
         ("ANTHROPIC_BASE_URL", &endpoint.url),
         ("ANTHROPIC_AUTH_TOKEN", &endpoint.token),
         // Blank any inherited API key so only the local token is sent.
@@ -214,6 +227,11 @@ pub fn local_agent_env(
         ("NO_PROXY", &no_proxy),
         ("no_proxy", &no_proxy),
         ("MCP_CONNECTION_NONBLOCKING", "0"),
+        // `auto` sends no `output_config.effort`: llama-server maps effort
+        // onto the chat template's `reasoning_effort` and rejects levels
+        // the template doesn't list (Qwen 4 has no `medium`). Thinking is
+        // set server-side by Settings > Local LLM > Thinking instead.
+        ("CLAUDE_CODE_EFFORT_LEVEL", "auto"),
     ];
     for (key, value) in pairs {
         env.insert(key.to_string(), Value::from(value));

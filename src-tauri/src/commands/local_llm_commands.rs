@@ -59,6 +59,8 @@ pub struct ModelInspection {
     pub name: Option<String>,
     pub context_length: u32,
     pub kv_bytes_per_token: u32,
+    /// Bytes on disk across every shard: the memory the weights need.
+    pub model_bytes: u64,
     /// Pre-computed default with the current hardware tier, ready to
     /// drop straight into the slider as the "Reset" target.
     pub default_context_tokens: u32,
@@ -114,6 +116,7 @@ fn build_inspection(path: &std::path::Path) -> anyhow::Result<ModelInspection> {
         name: meta.name.clone(),
         context_length: meta.context_length,
         kv_bytes_per_token: meta.kv_bytes_per_token(),
+        model_bytes: local_llm::discover::model_bytes(path),
         default_context_tokens,
     })
 }

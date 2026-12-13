@@ -144,12 +144,13 @@ fn local_section_for(
     })
 }
 
-fn local_model_name(path: &str) -> &str {
-    std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("Local model")
+fn local_model_name(path: &str) -> String {
+    let name = crate::local_llm::discover::display_name(std::path::Path::new(path));
+    if name.is_empty() {
+        "Local model".to_string()
+    } else {
+        name
+    }
 }
 
 /// Whether a Helmor model id names the on-device model (the bare id or a
@@ -1061,7 +1062,7 @@ mod tests {
         assert_eq!(option.id, "helmor-local");
         assert_eq!(option.cli_model, "helmor-local");
         assert_eq!(option.provider, "claude");
-        assert_eq!(option.label, "Local · Nex-mini");
+        assert_eq!(option.label, "Local · Nex mini");
         assert!(option.effort_levels.is_empty());
     }
 

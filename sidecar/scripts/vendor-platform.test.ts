@@ -77,7 +77,7 @@ describe("vendor platform boundary", () => {
 			"gh_2.95.0_windows_amd64.zip",
 		);
 		expect(llamaArchivePlan(target).archiveName).toBe(
-			"llama-b9763-bin-win-cpu-x64.zip",
+			"llama-b13171-bin-win-cpu-x64.zip",
 		);
 		expect(() =>
 			resolveVendorTarget({
@@ -112,11 +112,11 @@ describe("vendor platform boundary", () => {
 				"82c8bd152cdfb8175fd03d1d18ac0f8cddce22a7e68164572c107f628b0d8b7c",
 		});
 		expect(llamaArchivePlan(target)).toEqual({
-			slug: "llama-b9763-bin-macos-arm64",
-			archiveName: "llama-b9763-bin-macos-arm64.tar.gz",
-			url: "https://github.com/ggml-org/llama.cpp/releases/download/b9763/llama-b9763-bin-macos-arm64.tar.gz",
+			slug: "llama-b13171-bin-macos-arm64",
+			archiveName: "llama-b13171-bin-macos-arm64.tar.gz",
+			url: "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-arm64.tar.gz",
 			sha256:
-				"7706d1a7630218a3665d8c2d680bb54ab7f101896e9c45caaf5676ef4ce2e2d0",
+				"2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
 		});
 	});
 
@@ -130,7 +130,7 @@ describe("vendor platform boundary", () => {
 			"codex-0.134.0-darwin-x64.tgz",
 		);
 		expect(llamaArchivePlan(target).archiveName).toBe(
-			"llama-b9763-bin-macos-x64.tar.gz",
+			"llama-b13171-bin-macos-x64.tar.gz",
 		);
 	});
 });

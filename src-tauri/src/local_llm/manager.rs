@@ -12,6 +12,8 @@ use std::{
 use anyhow::Result;
 use serde_json::json;
 
+use super::thinking::ThinkingKwargs;
+
 use super::{
     context::resolve_context_for_path,
     server,
@@ -28,8 +30,8 @@ pub struct AgentEndpoint {
     pub context_tokens: u32,
 }
 
-/// The agent's own instructions and tools need ~20K tokens; refuse
-/// windows that can't hold them plus a real conversation.
+/// Refuse windows too small for an agent turn: instructions, tools and a
+/// real conversation with tool output (see `MIN_AGENT_CONTEXT_TOKENS`).
 fn check_agent_context(context_tokens: u32) -> Result<()> {
     if context_tokens < super::MIN_AGENT_CONTEXT_TOKENS {
         anyhow::bail!(
@@ -51,6 +53,8 @@ pub struct Manager {
     /// Thinking mode the running server was started with; a change in
     /// Settings restarts the server on the next start/turn.
     server_thinking: Mutex<bool>,
+    /// Thinking-off template kwargs for the running model (title requests).
+    server_no_thinking_kwargs: Mutex<serde_json::Value>,
     starting: Mutex<bool>,
     /// Arc so warmup/healthcheck threads can write back.
     last_error: Arc<Mutex<Option<String>>>,
@@ -195,6 +199,21 @@ impl Manager {
 
     /// Internal helper for `chat.rs` — fishes out endpoint + token in a
     /// single lock window.
+    /// Thinking-off kwargs for the running model; template defaults before
+    /// the first start.
+    pub(super) fn server_no_thinking_kwargs(&self) -> serde_json::Value {
+        let kwargs = self
+            .server_no_thinking_kwargs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if kwargs.is_null() {
+            ThinkingKwargs::default().off
+        } else {
+            kwargs
+        }
+    }
+
     pub(super) fn current_endpoint_and_token(&self) -> Option<(String, String)> {
         self.with_live_server(|s| (format!("http://127.0.0.1:{}", s.port), s.token.clone()))
     }
@@ -249,7 +268,12 @@ impl Manager {
             .server_thinking
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = thinking;
-        let instance = spawn_llm_server(model, thinking).inspect_err(|error| {
+        let kwargs = ThinkingKwargs::for_model(model);
+        *self
+            .server_no_thinking_kwargs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = kwargs.off.clone();
+        let instance = spawn_llm_server(model, thinking, &kwargs).inspect_err(|error| {
             *self.last_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{error:#}"));
         })?;
         let endpoint = format!("http://127.0.0.1:{}", instance.port);
@@ -438,9 +462,13 @@ fn spawn_healthcheck(endpoint: String, token: String, last_error: Arc<Mutex<Opti
 /// Build the `llama-server` arg vector for the LLM brain and spawn it
 /// through the shared helper. Keeps the LLM-specific flags (alias,
 /// reasoning off, log-disable) in one place.
-fn spawn_llm_server(model: &str, thinking: bool) -> Result<server::ServerInstance> {
+fn spawn_llm_server(
+    model: &str,
+    thinking: bool,
+    kwargs: &ThinkingKwargs,
+) -> Result<server::ServerInstance> {
     let context_size = resolve_context_for_path(model);
-    let args = llm_server_args(llama_model_args(model)?, context_size, thinking);
+    let args = llm_server_args(llama_model_args(model)?, context_size, thinking, kwargs);
 
     let data_dir = crate::data_dir::data_dir()?.join("local-llm");
     server::spawn(server::SpawnArgs {
@@ -453,12 +481,13 @@ fn spawn_llm_server(model: &str, thinking: bool) -> Result<server::ServerInstanc
     })
 }
 
-pub(super) const NO_THINKING_TEMPLATE_KWARGS: &str =
-    r#"{"reasoning_effort":"none","enable_thinking":false}"#;
-const THINKING_TEMPLATE_KWARGS: &str = r#"{"reasoning_effort":"high","enable_thinking":true}"#;
-
 /// Append the fixed LLM-brain flags to the model args.
-fn llm_server_args(mut args: Vec<String>, context_size: u32, thinking: bool) -> Vec<String> {
+fn llm_server_args(
+    mut args: Vec<String>,
+    context_size: u32,
+    thinking: bool,
+    kwargs: &ThinkingKwargs,
+) -> Vec<String> {
     args.extend([
         "--alias".to_string(),
         API_MODEL.to_string(),
@@ -467,7 +496,7 @@ fn llm_server_args(mut args: Vec<String>, context_size: u32, thinking: bool) -> 
         "-ngl".to_string(),
         GPU_LAYERS.to_string(),
     ]);
-    args.extend(reasoning_args(thinking));
+    args.extend(reasoning_args(thinking, kwargs));
     args.extend([
         // One slot keeps the whole window for one request; the server's
         // automatic slot count would split `-c` between requests.
@@ -475,7 +504,10 @@ fn llm_server_args(mut args: Vec<String>, context_size: u32, thinking: bool) -> 
         "1".to_string(),
         // Chat-template rendering is required for tool calling.
         "--jinja".to_string(),
-        "--log-disable".to_string(),
+        // Errors only: keeps request logging quiet but lets a load failure
+        // (e.g. an unknown model architecture) reach the startup error.
+        "--log-verbosity".to_string(),
+        "1".to_string(),
     ]);
     args
 }
@@ -483,23 +515,18 @@ fn llm_server_args(mut args: Vec<String>, context_size: u32, thinking: bool) -> 
 /// Reasoning flags. `--reasoning off` alone doesn't stop templates that
 /// force-open a `<think>` block on every reply (e.g. Nex N2.5): the model
 /// writes its plan into the visible answer followed by `</think>`. The
-/// template kwargs are the models' own thinking switches (Nex / gpt-oss
-/// style `reasoning_effort`, Qwen3 style `enable_thinking`); templates
-/// ignore keys they don't use. With thinking on, `deepseek` extraction
-/// returns the reasoning as separate thinking blocks, never in the answer.
-fn reasoning_args(thinking: bool) -> [String; 6] {
-    let (mode, kwargs) = if thinking {
-        ("on", THINKING_TEMPLATE_KWARGS)
-    } else {
-        (REASONING_MODE, NO_THINKING_TEMPLATE_KWARGS)
-    };
+/// template kwargs are the models' own thinking switches (see
+/// [`ThinkingKwargs`]). With thinking on, `deepseek` extraction returns the
+/// reasoning as separate thinking blocks, never in the answer.
+fn reasoning_args(thinking: bool, kwargs: &ThinkingKwargs) -> [String; 6] {
+    let mode = if thinking { "on" } else { REASONING_MODE };
     [
         "--reasoning".to_string(),
         mode.to_string(),
         "--reasoning-format".to_string(),
         "deepseek".to_string(),
         "--chat-template-kwargs".to_string(),
-        kwargs.to_string(),
+        kwargs.get(thinking).to_string(),
     ]
 }
 
@@ -578,7 +605,12 @@ mod tests {
 
     #[test]
     fn server_args_enable_tool_calling_and_single_slot() {
-        let args = llm_server_args(vec!["--model".into(), "/m/a.gguf".into()], 65_536, false);
+        let args = llm_server_args(
+            vec!["--model".into(), "/m/a.gguf".into()],
+            65_536,
+            false,
+            &ThinkingKwargs::default(),
+        );
         let pos = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         assert_eq!(args[0], "--model");
         assert!(args.iter().any(|a| a == "--jinja"));
@@ -594,7 +626,12 @@ mod tests {
 
     #[test]
     fn thinking_on_extracts_reasoning_separately() {
-        let args = llm_server_args(vec!["--model".into(), "/m/a.gguf".into()], 65_536, true);
+        let args = llm_server_args(
+            vec!["--model".into(), "/m/a.gguf".into()],
+            65_536,
+            true,
+            &ThinkingKwargs::default(),
+        );
         let pos = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         assert_eq!(args[pos("--reasoning") + 1], "on");
         assert_eq!(args[pos("--reasoning-format") + 1], "deepseek");

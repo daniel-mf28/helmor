@@ -328,6 +328,12 @@ fn local_turn_points_claude_agent_at_the_local_server_only() {
     let no_proxy = no_proxy.as_str().unwrap();
     assert!(no_proxy.contains("127.0.0.1") && no_proxy.contains("localhost"));
     assert_eq!(params["claudeConfigDir"], "/data/local-llm/claude-home");
+    // Context saver: budgets scale with the 64K window.
+    assert_eq!(params["claudeSettings"]["bashOutputMaxChars"], 16_384);
+    assert_eq!(
+        params["claudeEnvironment"]["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"],
+        "8192"
+    );
     assert_yaml_snapshot!("params_with_local_model", &params);
 }
 
