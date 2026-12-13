@@ -41,8 +41,16 @@ pub fn enabled_from(value: Option<&str>) -> bool {
     )
 }
 
+/// TEMPORARY A/B switch file (with `localContextMeter`): while
+/// `<data_dir>/local-context-saver-off` exists, local turns go out without
+/// the saver. Checked per turn, so no app restart is needed.
+pub const TOGGLE_FILE: &str = "local-context-saver-off";
+
 pub fn enabled() -> bool {
-    enabled_from(std::env::var(TOGGLE_ENV).ok().as_deref())
+    let file_off = crate::data_dir::data_dir()
+        .map(|dir| dir.join(TOGGLE_FILE).exists())
+        .unwrap_or(false);
+    !file_off && enabled_from(std::env::var(TOGGLE_ENV).ok().as_deref())
 }
 
 /// Env additions for the Claude CLI.

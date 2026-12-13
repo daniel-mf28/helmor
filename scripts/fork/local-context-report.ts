@@ -8,8 +8,8 @@
  *   bun scripts/fork/local-context-report.ts <file...>  # explicit files
  *   bun scripts/fork/local-context-report.ts --since 2h # only recent events
  *
- * A/B: quit Helmor, relaunch with HELMOR_LOCAL_CONTEXT_SAVER=off for the
- * baseline run, then normally for the saver run, same prompts each time.
+ * A/B: `touch ~/helmor/local-context-saver-off` for the baseline (saver off,
+ * checked per turn), `rm` it for the saver run; same prompts each time.
  */
 
 import { existsSync, readFileSync } from "node:fs";
