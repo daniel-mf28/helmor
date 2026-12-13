@@ -47,8 +47,6 @@ import {
 	TITLE_GENERATION_TIMEOUT_MS,
 } from "../title.js";
 import { claudeConfigDirEnv, expandClaudeConfigDir } from "./config-dir.js";
-import { buildLocalContextHooks } from "./local-context-hooks.js";
-import { createStreamMeter, recordMeter } from "./local-context-meter.js";
 import { loadProjectMcpServers } from "./project-mcp.js";
 import { isStaleResumeNotificationResult } from "./stale-resume-result.js";
 
@@ -433,8 +431,6 @@ export class ClaudeSessionManager implements SessionManager {
 			claudeSettings,
 			images,
 			sourceRepoPath,
-			localContextSaver,
-			localContextMeter,
 		} = params;
 		const abortController = new AbortController();
 		// Register the turn before any await so a Stop during SDK startup
@@ -506,25 +502,6 @@ export class ClaudeSessionManager implements SessionManager {
 			});
 		}
 
-		const localHooks = buildLocalContextHooks({
-			sessionId,
-			requestId,
-			saver: localContextSaver,
-			meter: localContextMeter === true,
-		});
-		// localContextMeter (temporary)
-		const meterStream = localContextMeter
-			? createStreamMeter(sessionId, requestId)
-			: undefined;
-		if (localContextMeter) {
-			recordMeter(sessionId, requestId, {
-				ev: "turn",
-				saver: localContextSaver !== undefined,
-				maxChars: localContextSaver?.maxChars ?? null,
-				prompt: prompt.slice(0, 200),
-			});
-		}
-
 		const q = query({
 			prompt: promptSource,
 			options: {
@@ -544,7 +521,6 @@ export class ClaudeSessionManager implements SessionManager {
 				},
 				...(settingsOverrides ? { settings: settingsOverrides } : {}),
 				...(projectMcpServers ? { mcpServers: projectMcpServers } : {}),
-				...(localHooks ? { hooks: localHooks } : {}),
 				onElicitation: async (request, options) => {
 					// MCP elicitation: surface as a unified userInputRequest
 					// with `kind: "form"` (schema-driven) or `kind: "url"`
@@ -900,7 +876,6 @@ export class ClaudeSessionManager implements SessionManager {
 			let lastRateLimitInfo: RateLimitOverageInfo | undefined;
 			let fastModeNoticeEmitted = false;
 			for await (const message of q) {
-				meterStream?.(message);
 				const callUsage = assistantUsage(message);
 				if (callUsage) lastCallUsage = callUsage;
 				// stopSession already emitted the terminal `aborted` and tore the

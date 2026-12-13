@@ -60,9 +60,6 @@ claudeSettings:
 cwd: /abs/workspace
 effortLevel: ~
 fastMode: false
-localContextMeter: true
-localContextSaver:
-  maxChars: 16384
 model: helmor-local
 permissionMode: bypassPermissions
 prompt: hello

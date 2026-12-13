@@ -1,16 +1,13 @@
 //! Context saver for local-model turns: caps how much tool output reaches a
-//! small on-device context window. Large Bash output is spilled to a file by
-//! the CLI itself (`bashOutputMaxChars`); file reads are capped in tokens;
-//! the sidecar's PostToolUse hook trims whatever else is oversized.
+//! small on-device context window, using the Claude CLI's own limits. Large
+//! Bash output is spilled to a file by the CLI (`bashOutputMaxChars`: the
+//! model gets a preview plus the path); file reads and MCP results are
+//! capped in tokens.
 //!
 //! Every budget scales with the server's context window so bigger windows
 //! keep more inline.
 
 use serde_json::{Map, Value};
-
-/// Env switch for A/B measurement: `HELMOR_LOCAL_CONTEXT_SAVER=off` sends a
-/// local turn exactly as before this feature (no caps, no hook).
-pub const TOGGLE_ENV: &str = "HELMOR_LOCAL_CONTEXT_SAVER";
 
 /// Per-turn output budgets derived from the context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,26 +30,6 @@ impl Budgets {
     }
 }
 
-/// `false` only when the toggle env var says off/0/false.
-pub fn enabled_from(value: Option<&str>) -> bool {
-    !matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("off" | "0" | "false")
-    )
-}
-
-/// TEMPORARY A/B switch file (with `localContextMeter`): while
-/// `<data_dir>/local-context-saver-off` exists, local turns go out without
-/// the saver. Checked per turn, so no app restart is needed.
-pub const TOGGLE_FILE: &str = "local-context-saver-off";
-
-pub fn enabled() -> bool {
-    let file_off = crate::data_dir::data_dir()
-        .map(|dir| dir.join(TOGGLE_FILE).exists())
-        .unwrap_or(false);
-    !file_off && enabled_from(std::env::var(TOGGLE_ENV).ok().as_deref())
-}
-
 /// Env additions for the Claude CLI.
 pub fn insert_env(env: &mut Map<String, Value>, budgets: Budgets) {
     let read = budgets.read_tokens.to_string();
@@ -69,11 +46,6 @@ pub fn insert_env(env: &mut Map<String, Value>, budgets: Budgets) {
 /// `--settings` additions for the Claude CLI.
 pub fn insert_settings(settings: &mut Value, budgets: Budgets) {
     settings["bashOutputMaxChars"] = Value::from(budgets.inline_chars);
-}
-
-/// Sidecar-side config for the PostToolUse trimming hook.
-pub fn sidecar_param(budgets: Budgets) -> Value {
-    serde_json::json!({ "maxChars": budgets.inline_chars })
 }
 
 #[cfg(test)]
@@ -103,16 +75,5 @@ mod tests {
                 read_tokens: 25_000
             }
         );
-    }
-
-    #[test]
-    fn toggle_defaults_on() {
-        assert!(enabled_from(None));
-        assert!(enabled_from(Some("on")));
-        assert!(enabled_from(Some("")));
-        assert!(!enabled_from(Some("off")));
-        assert!(!enabled_from(Some(" OFF ")));
-        assert!(!enabled_from(Some("0")));
-        assert!(!enabled_from(Some("false")));
     }
 }

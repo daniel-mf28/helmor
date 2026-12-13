@@ -112,29 +112,12 @@ export function parseSendMessageParams(
 			"additionalDirectories",
 		),
 		sourceRepoPath: optionalString(params, "sourceRepoPath"),
-		localContextSaver: parseLocalContextSaver(params.localContextSaver),
-		localContextMeter: optionalBoolean(params, "localContextMeter"),
 		// Always normalize to an array. Symmetric with
 		// `parseSteerSessionParams` so neither path needs to disambiguate
 		// "field absent" vs "no images" — both mean `[]`. The structured
 		// list is the single source of truth (see `parseImageRefs`).
 		images: parseOptionalStringArray(params, "images") ?? [],
 	};
-}
-
-/** `{ maxChars }` with a positive integer, else absent (saver off). */
-export function parseLocalContextSaver(
-	value: unknown,
-): { maxChars: number } | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		return undefined;
-	}
-	const maxChars = (value as { maxChars?: unknown }).maxChars;
-	return typeof maxChars === "number" &&
-		Number.isInteger(maxChars) &&
-		maxChars > 0
-		? { maxChars }
-		: undefined;
 }
 
 /** Narrows the optional `codexProvider` block; throws on a malformed shape.

@@ -318,7 +318,6 @@ fn local_turn_points_claude_agent_at_the_local_server_only() {
         // Plain chat, thinking off: no instruction files, no thinking.
         thinking: false,
         instruction_excludes: None,
-        context_saver: true,
     });
 
     let mut params = build(input);
@@ -330,7 +329,6 @@ fn local_turn_points_claude_agent_at_the_local_server_only() {
     assert!(no_proxy.contains("127.0.0.1") && no_proxy.contains("localhost"));
     assert_eq!(params["claudeConfigDir"], "/data/local-llm/claude-home");
     // Context saver: budgets scale with the 64K window.
-    assert_eq!(params["localContextSaver"]["maxChars"], 16_384);
     assert_eq!(params["claudeSettings"]["bashOutputMaxChars"], 16_384);
     assert_eq!(
         params["claudeEnvironment"]["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"],
@@ -361,7 +359,6 @@ fn local_project_turn_reads_project_instructions_and_can_think() {
         config_dir: "/data/local-llm/claude-home",
         thinking: true,
         instruction_excludes: Some(&excludes),
-        context_saver: false,
     });
 
     let params = build(input);
@@ -369,9 +366,6 @@ fn local_project_turn_reads_project_instructions_and_can_think() {
     // Project instructions on + thinking on: neither switch is set.
     assert!(!env_obj.contains_key("CLAUDE_CODE_DISABLE_CLAUDE_MDS"));
     assert!(!env_obj.contains_key("CLAUDE_CODE_DISABLE_THINKING"));
-    // Context saver off: the turn goes out exactly as before the feature.
-    assert!(!env_obj.contains_key("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"));
-    assert!(params.get("localContextSaver").is_none());
     assert_yaml_snapshot!(
         "params_with_local_model_project_thinking",
         &params["claudeSettings"]

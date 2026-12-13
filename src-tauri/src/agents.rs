@@ -307,7 +307,6 @@ pub async fn send_agent_message_stream(
             config_dir,
             thinking: local_settings.as_ref().is_some_and(|s| s.thinking),
             instruction_excludes: instruction_excludes.as_deref(),
-            context_saver: streaming::local_context::enabled(),
         });
 
     stream_via_sidecar(

@@ -2,6 +2,7 @@
 source: tests/streaming_send_params.rs
 expression: "&params[\"claudeSettings\"]"
 ---
+bashOutputMaxChars: 16384
 claudeMdExcludes:
   - /Users/me/CLAUDE.md
   - /Users/me/.claude/CLAUDE.md
