@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 /// Per-turn output budgets derived from the context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budgets {
-    /// Characters of one tool result kept inline (Bash and hook trimming).
+    /// Characters of Bash output kept inline (the rest is spilled to a file).
     pub inline_chars: u32,
     /// Tokens one file read (or MCP result) may return.
     pub read_tokens: u32,
