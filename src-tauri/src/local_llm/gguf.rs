@@ -31,6 +31,9 @@ const GGUF_MAGIC: u32 = 0x4655_4747; // b"GGUF" little-endian
 const MAX_METADATA_KV_COUNT: u64 = 10_000;
 /// Cumulative metadata-bytes cap (256 MB) — corrupted files can't OOM the host.
 const MAX_METADATA_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+/// Integer arrays up to this length are kept (per-layer flags); longer
+/// ones (tokenizer ids) are skipped.
+const MAX_KEPT_ARRAY_LEN: u64 = 4096;
 
 /// Subset of GGUF metadata Helmor consumes. Other 30+ keys (rope params,
 /// quantization metadata, tokenizer vocab, ...) are read off the wire
@@ -63,24 +66,39 @@ pub struct ModelMetadata {
     pub kv_head_count: u32,
     /// `tokenizer.chat_template` (Jinja), when embedded.
     pub chat_template: Option<String>,
+    /// Per-head K / V widths (`<arch>.attention.key_length` /
+    /// `value_length`); `None` = `embedding_length / head_count`.
+    pub key_length: Option<u32>,
+    pub value_length: Option<u32>,
+    /// Layers that keep a KV cache. Hybrid models (Qwen3-Next / Qwen 4)
+    /// only cache their full-attention layers; recurrent layers hold a
+    /// small fixed state instead. `None` = every block.
+    pub kv_layer_count: Option<u32>,
+    /// Sparse-attention indexer (`<arch>.attention.indexer.*`): llama.cpp
+    /// keeps an extra K-only cache of one `key_length`-wide head per KV layer.
+    pub has_indexer: bool,
 }
 
 impl ModelMetadata {
-    /// Bytes of fp16 KV cache per token. Matches what llama-server
-    /// actually allocates at startup when `-ctk f16 -ctv f16` (the
-    /// default). Formula: `2 (K and V) × kv_heads × head_dim × layers × 2 (fp16)`.
+    /// Bytes of fp16 KV cache per token, as llama-server allocates it with
+    /// the default `-ctk f16 -ctv f16`:
+    /// `kv_layers × kv_heads × (k_width + v_width) × 2 bytes`, plus the
+    /// indexer's `kv_layers × k_width × 2 bytes` when present. Checked
+    /// against llama-server's own startup report (Qwen 4 35B-A3B at 256K:
+    /// 5,120 MiB KV + 1,280 MiB indexer).
     pub fn kv_bytes_per_token(&self) -> u32 {
         if self.head_count == 0 {
             return 0;
         }
         let head_dim = self.embedding_length / self.head_count.max(1);
+        let k = self.key_length.unwrap_or(head_dim);
+        let v = self.value_length.unwrap_or(k);
         let kv_heads = self.kv_head_count.max(1);
-        // 2 tensors (K, V) × kv_heads × head_dim × layers × 2 bytes (fp16)
-        // = 4 × kv_heads × head_dim × layers
-        kv_heads
-            .saturating_mul(head_dim)
-            .saturating_mul(self.block_count)
-            .saturating_mul(4)
+        let layers = self.kv_layer_count.unwrap_or(self.block_count);
+        let per_layer = kv_heads
+            .saturating_mul(k.saturating_add(v))
+            .saturating_add(if self.has_indexer { k } else { 0 });
+        per_layer.saturating_mul(layers).saturating_mul(2)
     }
 }
 
@@ -91,6 +109,8 @@ impl ModelMetadata {
 enum MetaValue {
     U64(u64),
     String(String),
+    /// Small integer / bool arrays (bools as 0/1), e.g. per-layer flags.
+    Array(Vec<u64>),
     Other,
 }
 
@@ -98,6 +118,12 @@ impl MetaValue {
     fn as_u64(&self) -> Option<u64> {
         match self {
             MetaValue::U64(v) => Some(*v),
+            _ => None,
+        }
+    }
+    fn as_array(&self) -> Option<&[u64]> {
+        match self {
+            MetaValue::Array(v) => Some(v.as_slice()),
             _ => None,
         }
     }
@@ -191,6 +217,16 @@ pub fn read_metadata(path: &Path) -> Result<ModelMetadata> {
     // (early Llama 2, some Mistral variants) omit it and we fall back
     // to `head_count`.
     let kv_head_count = lookup_u32("attention.head_count_kv").unwrap_or(head_count);
+    let key_length = lookup_u32("attention.key_length");
+    let value_length = lookup_u32("attention.value_length");
+    let kv_layer_count = kv_layer_count(
+        block_count,
+        lookup_u32("nextn_predict_layers").unwrap_or(0),
+        kvs.get(&arch_key("attention.recurrent_layers"))
+            .and_then(MetaValue::as_array),
+        lookup_u32("full_attention_interval"),
+    );
+    let has_indexer = lookup_u32("attention.indexer.head_count").is_some_and(|n| n > 0);
     let chat_template = kvs
         .get("tokenizer.chat_template")
         .and_then(MetaValue::as_str)
@@ -205,6 +241,10 @@ pub fn read_metadata(path: &Path) -> Result<ModelMetadata> {
         head_count,
         kv_head_count,
         chat_template,
+        key_length,
+        value_length,
+        kv_layer_count,
+        has_indexer,
     })
 }
 
@@ -213,6 +253,23 @@ pub fn read_metadata(path: &Path) -> Result<ModelMetadata> {
 // is `Read` (sequential only) because GGUF metadata + tensor descriptors
 // stream front-to-back without needing seeks.
 // ---------------------------------------------------------------------------
+
+/// KV-cached layers of a hybrid model. The trailing `nextn` (multi-token
+/// prediction) layers are not run by llama-server, so they get no cache.
+/// `None` = a plain transformer (every block cached).
+fn kv_layer_count(
+    block_count: u32,
+    nextn_layers: u32,
+    recurrent: Option<&[u64]>,
+    full_attention_interval: Option<u32>,
+) -> Option<u32> {
+    let main = block_count.saturating_sub(nextn_layers) as usize;
+    if let Some(flags) = recurrent.filter(|f| f.len() >= main) {
+        return Some(flags[..main].iter().filter(|&&r| r == 0).count() as u32);
+    }
+    let interval = full_attention_interval.filter(|&n| n > 1)?;
+    Some((main as u32) / interval)
+}
 
 fn read_u8(reader: &mut impl Read) -> Result<u8> {
     let mut buf = [0u8; 1];
@@ -296,10 +353,7 @@ fn read_value_typed(reader: &mut impl Read, type_id: u32, budget: &mut u64) -> R
             let _ = read_f32(reader)?;
             Ok(MetaValue::Other)
         }
-        7 => {
-            let _ = read_bool(reader)?;
-            Ok(MetaValue::Other)
-        }
+        7 => Ok(MetaValue::U64(read_bool(reader)? as u64)),
         8 => Ok(MetaValue::String(read_string(reader, budget)?)),
         9 => {
             // Array: inner type (u32) + length (u64) + values
@@ -308,10 +362,19 @@ fn read_value_typed(reader: &mut impl Read, type_id: u32, budget: &mut u64) -> R
             if len > 1024 * 1024 {
                 return Err(anyhow!("absurd array length {len} in GGUF metadata"));
             }
+            let mut values = Vec::new();
+            let mut numeric = len <= MAX_KEPT_ARRAY_LEN;
             for _ in 0..len {
-                read_value_typed(reader, inner_type, budget)?;
+                match read_value_typed(reader, inner_type, budget)? {
+                    MetaValue::U64(v) if numeric => values.push(v),
+                    _ => numeric = false,
+                }
             }
-            Ok(MetaValue::Other)
+            Ok(if numeric {
+                MetaValue::Array(values)
+            } else {
+                MetaValue::Other
+            })
         }
         10 => Ok(MetaValue::U64(read_u64(reader)?)),
         11 => Ok(MetaValue::U64(read_i64(reader)? as u64)),
@@ -328,6 +391,55 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::{Builder, NamedTempFile};
+
+    fn qwen4_like() -> ModelMetadata {
+        ModelMetadata {
+            architecture: "qwen4exp".into(),
+            name: None,
+            context_length: 1_048_576,
+            block_count: 41,
+            embedding_length: 2048,
+            head_count: 16,
+            kv_head_count: 2,
+            chat_template: None,
+            key_length: Some(256),
+            value_length: Some(256),
+            kv_layer_count: Some(10),
+            has_indexer: true,
+        }
+    }
+
+    #[test]
+    fn hybrid_kv_matches_llama_server_report() {
+        // llama-server, Qwen 4 35B-A3B at -c 262144: KV 5120 MiB + indexer
+        // 1280 MiB = 6400 MiB.
+        let total = u64::from(qwen4_like().kv_bytes_per_token()) * 262_144;
+        assert_eq!(total, 6400 * 1024 * 1024);
+    }
+
+    #[test]
+    fn plain_transformer_kv_is_unchanged() {
+        let meta = ModelMetadata {
+            key_length: None,
+            value_length: None,
+            kv_layer_count: None,
+            has_indexer: false,
+            ..qwen4_like()
+        };
+        // 4 × kv_heads × head_dim × layers.
+        assert_eq!(meta.kv_bytes_per_token(), 4 * 2 * 128 * 41);
+    }
+
+    #[test]
+    fn kv_layers_skip_recurrent_and_nextn_layers() {
+        let mut flags = vec![1u64; 41];
+        for i in [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 40] {
+            flags[i] = 0;
+        }
+        assert_eq!(kv_layer_count(41, 1, Some(&flags), Some(4)), Some(10));
+        assert_eq!(kv_layer_count(48, 0, None, Some(4)), Some(12));
+        assert_eq!(kv_layer_count(32, 0, None, None), None);
+    }
 
     fn gguf_tempfile() -> NamedTempFile {
         Builder::new().suffix(".gguf").tempfile().unwrap()

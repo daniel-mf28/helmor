@@ -161,6 +161,10 @@ mod tests {
             head_count: 1,
             kv_head_count: 1,
             chat_template: None,
+            key_length: None,
+            value_length: None,
+            kv_layer_count: None,
+            has_indexer: false,
         }
     }
 

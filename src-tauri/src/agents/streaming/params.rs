@@ -218,7 +218,7 @@ pub fn local_agent_env(
     {
         env.insert(key.to_string(), Value::from("1"));
     }
-    let pairs: [(&str, &str); 19] = [
+    let pairs: [(&str, &str); 20] = [
         ("ANTHROPIC_BASE_URL", &endpoint.url),
         ("ANTHROPIC_AUTH_TOKEN", &endpoint.token),
         // Blank any inherited API key so only the local token is sent.
@@ -239,6 +239,11 @@ pub fn local_agent_env(
         ("NO_PROXY", &no_proxy),
         ("no_proxy", &no_proxy),
         ("MCP_CONNECTION_NONBLOCKING", "0"),
+        // `auto` sends no `output_config.effort`: llama-server maps effort
+        // onto the chat template's `reasoning_effort` and rejects levels
+        // the template doesn't list (Qwen 4 has no `medium`). Thinking is
+        // set server-side by Settings > Local LLM > Thinking instead.
+        ("CLAUDE_CODE_EFFORT_LEVEL", "auto"),
     ];
     for (key, value) in pairs {
         env.insert(key.to_string(), Value::from(value));
