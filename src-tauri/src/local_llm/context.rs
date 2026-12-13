@@ -160,6 +160,7 @@ mod tests {
             embedding_length: kv_bytes_per_token / 4,
             head_count: 1,
             kv_head_count: 1,
+            chat_template: None,
         }
     }
 

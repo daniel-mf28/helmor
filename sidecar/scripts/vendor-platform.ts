@@ -183,10 +183,10 @@ export const CLAUDE_CODE_SHA256: Readonly<
 	},
 };
 
-export const LLAMA_VERSION = "b9763";
+export const LLAMA_VERSION = "b13171";
 export const LLAMA_SHA256: Readonly<{ arm64: string; x64: string }> = {
-	arm64: "7706d1a7630218a3665d8c2d680bb54ab7f101896e9c45caaf5676ef4ce2e2d0",
-	x64: "8ce3ef62326d1359958352e56c4926d57ef4345b87b44b16fba263a4f66ef4e3",
+	arm64: "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
+	x64: "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
 };
 
 const TARGETS: Readonly<Record<DarwinArch, TargetInfo>> = {

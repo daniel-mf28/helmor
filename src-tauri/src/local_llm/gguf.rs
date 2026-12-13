@@ -61,6 +61,8 @@ pub struct ModelMetadata {
     /// models (Llama 3, Qwen 2/3) are GQA so this is the bit that
     /// makes KV cache 4-8× smaller than naive.
     pub kv_head_count: u32,
+    /// `tokenizer.chat_template` (Jinja), when embedded.
+    pub chat_template: Option<String>,
 }
 
 impl ModelMetadata {
@@ -189,6 +191,10 @@ pub fn read_metadata(path: &Path) -> Result<ModelMetadata> {
     // (early Llama 2, some Mistral variants) omit it and we fall back
     // to `head_count`.
     let kv_head_count = lookup_u32("attention.head_count_kv").unwrap_or(head_count);
+    let chat_template = kvs
+        .get("tokenizer.chat_template")
+        .and_then(MetaValue::as_str)
+        .map(str::to_owned);
 
     Ok(ModelMetadata {
         architecture,
@@ -198,6 +204,7 @@ pub fn read_metadata(path: &Path) -> Result<ModelMetadata> {
         embedding_length,
         head_count,
         kv_head_count,
+        chat_template,
     })
 }
 

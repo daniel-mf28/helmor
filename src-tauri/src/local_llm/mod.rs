@@ -16,6 +16,7 @@ mod ready;
 mod server;
 mod settings;
 mod text;
+mod thinking;
 mod title;
 
 pub use asset_provider::CatalogAssetProvider;
