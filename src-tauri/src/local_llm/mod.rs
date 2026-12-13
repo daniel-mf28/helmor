@@ -33,8 +33,9 @@ const SETTINGS_KEY: &str = "app.local_llm";
 // Alias the bundled `llama-server` advertises to the OpenAI-compatible
 // API. Frontends POST to `model: helmor-local`.
 pub const API_MODEL: &str = "helmor-local";
-/// Smallest context window a coding-agent turn can run in. The agent's
-/// instructions plus tool definitions alone take roughly 20K tokens.
+/// Smallest context window a coding-agent turn can run in. The trimmed
+/// instructions + tools are ~2.6K tokens; the rest holds the conversation,
+/// tool output (capped by `agents::streaming::local_context`) and replies.
 pub const MIN_AGENT_CONTEXT_TOKENS: u32 = 32_768;
 const GPU_LAYERS: &str = "99";
 const REASONING_MODE: &str = "off";

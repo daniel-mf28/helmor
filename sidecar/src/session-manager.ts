@@ -58,6 +58,12 @@ export interface SendMessageParams {
 	 * surface to the agent.
 	 */
 	readonly sourceRepoPath?: string;
+	/** Local-model turns only: trim oversized tool output to `maxChars`
+	 *  (see `claude/local-context-saver.ts`). Absent = no trimming. */
+	readonly localContextSaver?: { readonly maxChars: number };
+	/** TEMPORARY `localContextMeter`: record context-use measurements for
+	 *  this local turn. */
+	readonly localContextMeter?: boolean;
 	/**
 	 * Structured image attachment paths from the composer. The single
 	 * source of truth for which `@<path>` substrings inside `prompt`

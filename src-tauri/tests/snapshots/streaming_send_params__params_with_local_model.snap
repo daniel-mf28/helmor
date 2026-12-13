@@ -21,16 +21,20 @@ claudeEnvironment:
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
   CLAUDE_CODE_DISABLE_CRON: "1"
   CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: "1"
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
   CLAUDE_CODE_DISABLE_THINKING: "1"
   CLAUDE_CODE_DISABLE_WORKFLOWS: "1"
+  CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: "8192"
   CLAUDE_CODE_MAX_CONTEXT_TOKENS: "65536"
   CLAUDE_CODE_MAX_OUTPUT_TOKENS: "16384"
   DISABLE_AUTOUPDATER: "1"
   DISABLE_ERROR_REPORTING: "1"
   DISABLE_TELEMETRY: "1"
+  MAX_MCP_OUTPUT_TOKENS: "8192"
   MCP_CONNECTION_NONBLOCKING: "0"
 claudeSettings:
+  bashOutputMaxChars: 16384
   enableAllProjectMcpServers: false
   permissions:
     deny:
@@ -55,6 +59,9 @@ claudeSettings:
 cwd: /abs/workspace
 effortLevel: ~
 fastMode: false
+localContextMeter: true
+localContextSaver:
+  maxChars: 16384
 model: helmor-local
 permissionMode: bypassPermissions
 prompt: hello

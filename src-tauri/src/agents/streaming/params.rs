@@ -58,6 +58,9 @@ pub struct LocalTurn<'a> {
     /// paths (files above the project, e.g. the user's home-folder ones).
     /// `None`: read none (plain chat, or the setting is off).
     pub instruction_excludes: Option<&'a [String]>,
+    /// Cap tool output to fit the local window (on unless
+    /// `HELMOR_LOCAL_CONTEXT_SAVER=off`).
+    pub context_saver: bool,
 }
 
 /// Build the `sendMessage` request params that the sidecar receives.
@@ -135,6 +138,12 @@ pub fn build_send_message_params(input: BuildSendMessageParamsInput<'_>) -> Valu
                 local_agent_settings(local.instruction_excludes),
             );
             obj.insert("claudeConfigDir".to_string(), Value::from(local.config_dir));
+            if local.context_saver {
+                apply_local_context_saver(obj, local.endpoint.context_tokens);
+            }
+            // TEMPORARY localContextMeter: record context use for local
+            // turns (saver on or off) so the A/B can be compared.
+            obj.insert("localContextMeter".to_string(), Value::Bool(true));
         }
         return params;
     }
@@ -158,6 +167,22 @@ pub fn build_send_message_params(input: BuildSendMessageParamsInput<'_>) -> Valu
         }
     }
     params
+}
+
+/// Caps tool output for the local window (see [`super::local_context`]).
+fn apply_local_context_saver(obj: &mut serde_json::Map<String, Value>, context_tokens: u32) {
+    use super::local_context;
+    let budgets = local_context::Budgets::for_window(context_tokens);
+    if let Some(Value::Object(env)) = obj.get_mut("claudeEnvironment") {
+        local_context::insert_env(env, budgets);
+    }
+    if let Some(settings) = obj.get_mut("claudeSettings") {
+        local_context::insert_settings(settings, budgets);
+    }
+    obj.insert(
+        "localContextSaver".to_string(),
+        local_context::sidecar_param(budgets),
+    );
 }
 
 /// Environment that points the Claude agent at the on-device model and keeps

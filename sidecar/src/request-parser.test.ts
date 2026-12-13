@@ -59,3 +59,26 @@ describe("parseSendMessageParams claudeSettings", () => {
 		).toThrow("params.claudeSettings must be an object");
 	});
 });
+
+describe("parseSendMessageParams local context saver", () => {
+	const base = { sessionId: "s", prompt: "p" };
+
+	test("passes a valid saver config and meter flag through", () => {
+		const parsed = parseSendMessageParams({
+			...base,
+			localContextSaver: { maxChars: 8192 },
+			localContextMeter: true,
+		});
+		expect(parsed.localContextSaver).toEqual({ maxChars: 8192 });
+		expect(parsed.localContextMeter).toBe(true);
+	});
+
+	test("drops a malformed saver config", () => {
+		for (const bad of [null, 5, [], { maxChars: -1 }, { maxChars: "8" }]) {
+			expect(
+				parseSendMessageParams({ ...base, localContextSaver: bad })
+					.localContextSaver,
+			).toBeUndefined();
+		}
+	});
+});

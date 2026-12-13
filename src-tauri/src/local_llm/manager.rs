@@ -28,8 +28,8 @@ pub struct AgentEndpoint {
     pub context_tokens: u32,
 }
 
-/// The agent's own instructions and tools need ~20K tokens; refuse
-/// windows that can't hold them plus a real conversation.
+/// Refuse windows too small for an agent turn: instructions, tools and a
+/// real conversation with tool output (see `MIN_AGENT_CONTEXT_TOKENS`).
 fn check_agent_context(context_tokens: u32) -> Result<()> {
     if context_tokens < super::MIN_AGENT_CONTEXT_TOKENS {
         anyhow::bail!(

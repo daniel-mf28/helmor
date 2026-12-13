@@ -16,6 +16,7 @@ mod bridges;
 mod cleanup;
 pub(crate) mod codex_goal;
 pub(crate) mod context_usage;
+pub mod local_context;
 mod params;
 mod session_id;
 mod state;
