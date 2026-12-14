@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { AgentModelSection } from "@/lib/api";
+import type { AgentModelOption, AgentModelSection } from "@/lib/api";
+import { retiredModelSuccessor } from "@/lib/provider-config";
 import { agentModelSectionsQueryOptions } from "@/lib/query-client";
 import { type AppSettings, type ModelRef, useSettings } from "@/lib/settings";
 import { isQuickPanelWindow } from "@/lib/window-role";
@@ -13,6 +14,20 @@ function isLocalPick(ref: ModelRef | null | undefined) {
 	return isLocalModelId(ref?.modelId);
 }
 
+/** The listed successor of a pick whose model was retired from the picker
+ *  (e.g. GPT-6 Sol → GPT-6.2 Sol), or null when there is none listed. */
+function listedSuccessor(
+	sections: AgentModelSection[],
+	ref: ModelRef | null | undefined,
+): AgentModelOption | null {
+	const successorId = retiredModelSuccessor(ref?.modelId);
+	return successorId ? findModelOption(sections, successorId) : null;
+}
+
+function toRef(option: AgentModelOption): ModelRef {
+	return { provider: option.provider, modelId: option.id };
+}
+
 function isModelCatalogSettled(sections: AgentModelSection[]) {
 	// Don't require any specific provider: users can hide a provider entirely.
 	if (sections.length === 0) return false;
@@ -21,10 +36,11 @@ function isModelCatalogSettled(sections: AgentModelSection[]) {
 
 /**
  * Invariant: once the model catalog has settled, every stored model id must
- * point to a model that still exists. `defaultModel` is repaired to a
- * sensible default; stale `review`/`pr` picks (e.g. a delisted model) are
- * unset so they fall back to the default. No per-model migration needed —
- * this self-heals on cold-start for any future delist.
+ * point to a model that still exists. A pick whose model was retired in
+ * favour of a same-family successor moves to that successor when it is
+ * listed; otherwise `defaultModel` is repaired to a sensible default and
+ * stale `review`/`pr` picks are unset so they fall back to the default.
+ * Picks that still list are never touched.
  */
 export function useEnsureDefaultModel() {
 	const { settings, isLoaded, updateSettings } = useSettings();
@@ -50,14 +66,16 @@ export function useEnsureDefaultModel() {
 				!isLocalPick(settings.reviewModel) &&
 				!findModelOption(sections, settings.reviewModel.modelId)
 			) {
-				patch.reviewModel = null;
+				const successor = listedSuccessor(sections, settings.reviewModel);
+				patch.reviewModel = successor ? toRef(successor) : null;
 			}
 			if (
 				settings.prModel &&
 				!isLocalPick(settings.prModel) &&
 				!findModelOption(sections, settings.prModel.modelId)
 			) {
-				patch.prModel = null;
+				const successor = listedSuccessor(sections, settings.prModel);
+				patch.prModel = successor ? toRef(successor) : null;
 			}
 		}
 
@@ -72,22 +90,21 @@ export function useEnsureDefaultModel() {
 			!defaultOption &&
 			(settled || !settings.defaultModel)
 		) {
-			// GPT-5.6 Sol is the recommended cross-provider default. Opus 5.5
-			// remains the fallback when Codex is unavailable or fully disabled.
+			// A default on a retired model moves to its listed successor first.
+			// Otherwise GPT-6.2 Sol (successor of the former GPT-5.6 Sol default)
+			// is the recommended cross-provider default, with Opus 5.5 as the
+			// fallback when Codex is unavailable or fully disabled.
 			const claudeOptions =
 				sections.find((s) => s.id === "claude")?.options ?? [];
 			const pickOption =
-				allOptions.find((o) => o.id === "gpt-5.6-sol") ??
+				listedSuccessor(sections, settings.defaultModel) ??
+				allOptions.find((o) => o.id === "gpt-6.2-sol") ??
 				claudeOptions.find((o) => o.id === "claude-opus-5-5[1m]") ??
-				claudeOptions.find((o) => o.id === "claude-opus-5[1m]") ??
 				claudeOptions[0] ??
 				allOptions[0] ??
 				null;
 			if (pickOption) {
-				const pick: ModelRef = {
-					provider: pickOption.provider,
-					modelId: pickOption.id,
-				};
+				const pick = toRef(pickOption);
 				patch.defaultModel = pick;
 				// Materialize null review/pr fields alongside the default so a
 				// fresh install doesn't depend on the next cold-start migration.

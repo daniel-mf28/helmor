@@ -13,10 +13,10 @@ const SECTIONS: AgentModelSection[] = [
 		status: "ready",
 		options: [
 			{
-				id: "gpt-5.6-sol",
+				id: "gpt-6.2-sol",
 				provider: "codex",
-				label: "GPT-5.6 Sol",
-				cliModel: "gpt-5.6-sol",
+				label: "GPT-6.2 Sol",
+				cliModel: "gpt-6.2-sol",
 			},
 		],
 	},
@@ -30,7 +30,7 @@ describe("includePinnedHiddenModel", () => {
 		});
 
 		expect(result[0]?.options.map((model) => model.id)).toEqual([
-			"gpt-5.6-sol",
+			"gpt-6.2-sol",
 			"gpt-5.5",
 		]);
 	});
@@ -71,6 +71,45 @@ describe("includePinnedHiddenModel", () => {
 				],
 			}),
 		);
+	});
+
+	// Models retired by the GPT-6.x / Fable 5.2 refresh: a chat already on one
+	// keeps it, with the capabilities the CLI actually reports for it.
+	it.each([
+		["claude", "claude-fable-5[1m]", false, 5],
+		["claude", "claude-opus-5[1m]", true, 5],
+		["claude", "claude-opus-4-7[1m]", false, 5],
+		["claude", "claude-opus-4-6[1m]", false, 4],
+		["codex", "gpt-6-sol", true, 6],
+		["codex", "gpt-6-astra", true, 6],
+		["codex", "gpt-5.6-sol", true, 6],
+		["codex", "gpt-5.6-terra", true, 6],
+		["codex", "gpt-5.6-luna", true, 5],
+	] as const)("keeps retired %s model %s for a session pinned to it", (agentType, model, fast, effortCount) => {
+		const option = includePinnedHiddenModel([], { agentType, model })[0]
+			?.options[0];
+		expect(option?.id).toBe(model);
+		expect(option?.cliModel).toBe(model);
+		expect(Boolean(option?.supportsFastMode)).toBe(fast);
+		expect(option?.effortLevels).toHaveLength(effortCount);
+	});
+
+	it("never swaps a pinned retired model for its successor", () => {
+		const session = {
+			id: "s1",
+			agentType: "codex" as const,
+			model: "gpt-6-sol",
+			lastUserMessageAt: "2026-12-01T00:00:00Z",
+		};
+		const sections = includePinnedHiddenModel(SECTIONS, session);
+		expect(
+			resolveSessionSelectedModelId({
+				session,
+				modelSelections: {},
+				modelSections: sections,
+				settingsDefaultModel: { provider: "codex", modelId: "gpt-6.2-sol" },
+			}),
+		).toEqual({ provider: "codex", modelId: "gpt-6-sol" });
 	});
 
 	it("does not add a legacy model to unrelated sessions", () => {
@@ -140,7 +179,7 @@ describe("includeLocalModel", () => {
 	});
 
 	it("leaves cloud sessions untouched", () => {
-		expect(includeLocalModel(SECTIONS, { model: "gpt-5.6-sol" })).toBe(
+		expect(includeLocalModel(SECTIONS, { model: "gpt-6.2-sol" })).toBe(
 			SECTIONS,
 		);
 	});
@@ -155,7 +194,7 @@ describe("includeLocalModel", () => {
 				ctx: { provider: "claude", modelId: "helmor-local" },
 			},
 			modelSections: SECTIONS,
-			settingsDefaultModel: { provider: "codex", modelId: "gpt-5.6-sol" },
+			settingsDefaultModel: { provider: "codex", modelId: "gpt-6.2-sol" },
 			contextKey: "ctx",
 		});
 		expect(selected?.modelId).toBe("helmor-local");

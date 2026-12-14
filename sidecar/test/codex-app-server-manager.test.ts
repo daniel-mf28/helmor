@@ -279,36 +279,26 @@ describe("CodexAppServerManager", () => {
 
 		const models = await manager.listModels();
 
-		expect(models).toHaveLength(9);
+		expect(models).toHaveLength(7);
 		expect(models).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
-					id: "gpt-6-sol",
+					id: "gpt-6.2-sol",
+					effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+					supportsFastMode: true,
+				}),
+				expect.objectContaining({
+					id: "gpt-6.3-astra",
+					effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+					supportsFastMode: true,
+				}),
+				expect.objectContaining({
+					id: "gpt-6.1-terra",
 					effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
 					supportsFastMode: true,
 				}),
 				expect.objectContaining({
 					id: "gpt-6-luna",
-					effortLevels: ["low", "medium", "high", "xhigh", "max"],
-					supportsFastMode: true,
-				}),
-				expect.objectContaining({
-					id: "gpt-6-astra",
-					effortLevels: ["low", "medium", "high", "xhigh", "max"],
-					supportsFastMode: true,
-				}),
-				expect.objectContaining({
-					id: "gpt-5.6-sol",
-					effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
-					supportsFastMode: true,
-				}),
-				expect.objectContaining({
-					id: "gpt-5.6-terra",
-					effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
-					supportsFastMode: true,
-				}),
-				expect.objectContaining({
-					id: "gpt-5.6-luna",
 					effortLevels: ["low", "medium", "high", "xhigh", "max"],
 					supportsFastMode: true,
 				}),

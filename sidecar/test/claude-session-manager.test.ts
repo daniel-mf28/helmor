@@ -480,12 +480,14 @@ describe("ClaudeSessionManager.sendMessage", () => {
 			models.map((m) => [m.id, m.supportsFastMode]),
 		);
 
-		// Opus 4.8 1M supports fast mode.
-		expect(bySupports["claude-opus-4-8[1m]"]).toBe(true);
+		// Fable 5.2 and Opus 5.5 report fast mode in claude-code 2.1.346.
+		expect(bySupports["claude-fable-5-2[1m]"]).toBe(true);
+		expect(bySupports["claude-opus-5-5[1m]"]).toBe(true);
 		expect(bySupports.default).toBeUndefined();
 		expect(bySupports.sonnet).toBeUndefined();
-		expect(bySupports["claude-opus-4-7[1m]"]).toBeUndefined();
-		expect(bySupports["claude-opus-4-6[1m]"]).toBe(true);
+		expect(bySupports.haiku).toBeUndefined();
+		// Retired pins are no longer listed.
+		expect(bySupports).not.toHaveProperty("claude-opus-4-8[1m]");
 	});
 
 	test("ignores fastMode for models not in the hardcoded catalog", async () => {
@@ -1721,43 +1723,17 @@ describe("ClaudeSessionManager.listModels", () => {
 
 		expect(models).toEqual([
 			{
-				id: "claude-fable-5[1m]",
-				label: "Fable 5 1M",
-				cliModel: "claude-fable-5[1m]",
+				id: "claude-fable-5-2[1m]",
+				label: "Fable 5.2 1M",
+				cliModel: "claude-fable-5-2[1m]",
 				effortLevels: ["low", "medium", "high", "xhigh", "max"],
+				supportsFastMode: true,
 			},
 			{
 				id: "claude-opus-5-5[1m]",
 				label: "Opus 5.5 1M",
 				cliModel: "claude-opus-5-5[1m]",
 				effortLevels: ["low", "medium", "high", "xhigh", "max"],
-				supportsFastMode: true,
-			},
-			{
-				id: "claude-opus-5[1m]",
-				label: "Opus 5 1M",
-				cliModel: "claude-opus-5[1m]",
-				effortLevels: ["low", "medium", "high", "xhigh", "max"],
-				supportsFastMode: true,
-			},
-			{
-				id: "claude-opus-4-8[1m]",
-				label: "Opus 4.8 1M",
-				cliModel: "claude-opus-4-8[1m]",
-				effortLevels: ["low", "medium", "high", "xhigh", "max"],
-				supportsFastMode: true,
-			},
-			{
-				id: "claude-opus-4-7[1m]",
-				label: "Opus 4.7 1M",
-				cliModel: "claude-opus-4-7[1m]",
-				effortLevels: ["low", "medium", "high", "xhigh", "max"],
-			},
-			{
-				id: "claude-opus-4-6[1m]",
-				label: "Opus 4.6 1M",
-				cliModel: "claude-opus-4-6[1m]",
-				effortLevels: ["low", "medium", "high", "max"],
 				supportsFastMode: true,
 			},
 			{
@@ -1770,13 +1746,13 @@ describe("ClaudeSessionManager.listModels", () => {
 				id: "sonnet",
 				label: "Sonnet",
 				cliModel: "sonnet",
-				effortLevels: ["low", "medium", "high", "max"],
+				effortLevels: ["low", "medium", "high", "xhigh", "max"],
 			},
 			{
 				id: "haiku",
 				label: "Haiku",
 				cliModel: "haiku",
-				effortLevels: [],
+				effortLevels: ["low", "medium", "high", "xhigh", "max"],
 			},
 		]);
 		expect(lastQueryArgs).toBeNull();

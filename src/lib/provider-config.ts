@@ -3,22 +3,60 @@
 export type ProviderFamily = "claude" | "codex";
 
 export const DEFAULT_CODEX_MODEL_IDS = [
-	"gpt-6-sol",
-	"gpt-6-astra",
+	"gpt-6.2-sol",
+	"gpt-6.3-astra",
+	"gpt-6.1-terra",
 	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
 ] as const;
 
 export const DEFAULT_CLAUDE_MODEL_IDS = [
-	"claude-fable-5[1m]",
+	"claude-fable-5-2[1m]",
 	"claude-opus-5-5[1m]",
-	"claude-opus-5[1m]",
 	"claude-sonnet-5-5[1m]",
 	"sonnet",
 	"haiku",
 ] as const;
+
+/**
+ * Picker entries retired because a newer same-family model replaced them,
+ * mapped to that successor. Retired = no longer advertised, NOT unresolvable:
+ * sessions already pinned to one keep running on it. Used only to carry
+ * picker visibility and stale defaults forward. MUST stay in sync with
+ * `src-tauri/src/agents/catalog/successors.rs`.
+ */
+export const RETIRED_MODEL_SUCCESSORS: Readonly<Record<string, string>> = {
+	"claude-fable-5[1m]": "claude-fable-5-2[1m]",
+	"claude-opus-5[1m]": "claude-opus-5-5[1m]",
+	"claude-opus-4-8[1m]": "claude-opus-5-5[1m]",
+	"claude-opus-4-7[1m]": "claude-opus-5-5[1m]",
+	"claude-opus-4-6[1m]": "claude-opus-5-5[1m]",
+	"gpt-6-sol": "gpt-6.2-sol",
+	"gpt-5.6-sol": "gpt-6.2-sol",
+	"gpt-6-astra": "gpt-6.3-astra",
+	"gpt-5.6-terra": "gpt-6.1-terra",
+	"gpt-5.6-luna": "gpt-6-luna",
+};
+
+export function retiredModelSuccessor(
+	modelId: string | null | undefined,
+): string | null {
+	if (!modelId) return null;
+	return Object.hasOwn(RETIRED_MODEL_SUCCESSORS, modelId)
+		? RETIRED_MODEL_SUCCESSORS[modelId]
+		: null;
+}
+
+/** Count each retired id in a stored enabled list as its successor (order
+ *  kept, duplicates dropped). The stored list is rewritten only when the
+ *  user next toggles a model. */
+export function expandRetiredEnabledIds(enabled: readonly string[]): string[] {
+	const out: string[] = [];
+	for (const id of enabled) {
+		const next = retiredModelSuccessor(id) ?? id;
+		if (!out.includes(next)) out.push(next);
+	}
+	return out;
+}
 
 export type CustomProviderModel = {
 	slug: string;
@@ -67,7 +105,9 @@ export function resolveOfficialEnabled(
 	enabled: string[] | null,
 	available: readonly { slug: string }[],
 ): string[] {
-	if (enabled !== null) return resolveEnabled(enabled, available);
+	if (enabled !== null) {
+		return resolveEnabled(expandRetiredEnabledIds(enabled), available);
+	}
 
 	const defaultIds =
 		family === "codex" ? DEFAULT_CODEX_MODEL_IDS : DEFAULT_CLAUDE_MODEL_IDS;

@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+mod successors;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelOption {
@@ -38,17 +40,14 @@ pub struct AgentModelSection {
 }
 
 const DEFAULT_CODEX_MODEL_IDS: &[&str] = &[
-    "gpt-6-sol",
-    "gpt-6-astra",
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
+    "gpt-6.1-terra",
     "gpt-6-luna",
-    "gpt-5.6-sol",
-    "gpt-5.6-terra",
-    "gpt-5.6-luna",
 ];
 const DEFAULT_CLAUDE_MODEL_IDS: &[&str] = &[
-    "claude-fable-5[1m]",
+    "claude-fable-5-2[1m]",
     "claude-opus-5-5[1m]",
-    "claude-opus-5[1m]",
     "claude-sonnet-5-5[1m]",
     "sonnet",
     "haiku",
@@ -170,9 +169,12 @@ pub fn full_catalog_sections() -> Vec<AgentModelSection> {
 
 fn load_enabled_model_ids(key: &str) -> Option<Vec<String>> {
     // null/absent → None (provider default); `[]` → Some(empty) (none enabled).
+    // A retired picker id counts as its successor so an explicit list keeps
+    // showing the same model family after a refresh.
     crate::settings::load_setting_json::<Vec<String>>(key)
         .ok()
         .flatten()
+        .map(successors::expand_retired_enabled_ids)
 }
 
 /// Apply each official family's enabled-id filter to its own section's options.
@@ -361,71 +363,30 @@ fn official_claude_section() -> AgentModelSection {
         id: "claude".to_string(),
         label: "Claude Code".to_string(),
         status: AgentModelSectionStatus::Ready,
+        // Capabilities as reported by claude-code 2.1.346 (`supportedModels`).
+        // Older pins replaced by a same-family successor are retired from the
+        // picker (see `successors.rs`) but still resolve for existing sessions.
         options: vec![
-            // Fable 5 leads the Claude list as the most capable pick, but the
-            // cross-provider app default is selected separately by
-            // `useEnsureDefaultModel`. No fast mode (Opus 4.6+ only).
-            claude_model(
-                "claude-fable-5[1m]",
-                "Fable 5 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                false,
-            ),
-            // Pinned to the explicit `claude-opus-5-5[1m]` wire id —
-            // the `[1m]` suffix selects the 1M-context variant, matching the
-            // label. We do NOT use the CLI's `default` sentinel: it resolves to
+            // Fable 5.2 leads the Claude list as the most capable pick, but
+            // the cross-provider app default is selected separately by
+            // `useEnsureDefaultModel`. Requires claude-code >= 2.1.346, which
+            // reports fast mode for it. Replaces Fable 5.
+            claude_model("claude-fable-5-2[1m]", "Fable 5.2 1M", FULL_EFFORT, true),
+            // Pinned to the explicit `claude-opus-5-5[1m]` wire id — the
+            // `[1m]` suffix selects the 1M-context variant, matching the label.
+            // We do NOT use the CLI's `default` sentinel: it resolves to
             // whatever the bundled claude-code decides (non-deterministic
-            // across CLI bumps), whereas a pinned id is stable. Bump when a
-            // newer Opus ships. Requires claude-code >= 2.1.280. MUST stay in
-            // sync with `sidecar/src/model-catalog.ts`.
-            claude_model(
-                "claude-opus-5-5[1m]",
-                "Opus 5.5 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                true,
-            ),
-            // Opus 5 stays on by default alongside 5.5 as the cheaper Opus
-            // pick ($5/$25 vs 5.5's $4/$20 is close, but 5 remains useful for
-            // sessions already pinned to it).
-            claude_model(
-                "claude-opus-5[1m]",
-                "Opus 5 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                true,
-            ),
-            // Explicit 4.8 pin — previously this slot was the pinned newest
-            // Opus; now that the Opus 5 line has it, 4.8 stays in the catalog
-            // (off by default) so users can re-enable it from settings.
-            claude_model(
-                "claude-opus-4-8[1m]",
-                "Opus 4.8 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                true,
-            ),
-            // Explicit 4.7 pin, above 4.6.
-            claude_model(
-                "claude-opus-4-7[1m]",
-                "Opus 4.7 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                false,
-            ),
-            claude_model(
-                "claude-opus-4-6[1m]",
-                "Opus 4.6 1M",
-                &["low", "medium", "high", "max"],
-                true,
-            ),
-            // Pinned Sonnet 5.5 (native 1M context). All five effort levels,
-            // no fast mode (Opus only). Requires claude-code >= 2.1.284. MUST
-            // stay in sync with `sidecar/src/model-catalog.ts`.
-            claude_model(
-                "claude-sonnet-5-5[1m]",
-                "Sonnet 5.5 1M",
-                &["low", "medium", "high", "xhigh", "max"],
-                false,
-            ),
-            claude_model("sonnet", "Sonnet", &["low", "medium", "high", "max"], false),
-            claude_model("haiku", "Haiku", &[], false),
+            // across CLI bumps), whereas a pinned id is stable. Replaces Opus 5
+            // and Opus 4.6–4.8. MUST stay in sync with
+            // `sidecar/src/model-catalog.ts`.
+            claude_model("claude-opus-5-5[1m]", "Opus 5.5 1M", FULL_EFFORT, true),
+            // Pinned Sonnet 5.5 (native 1M context). No fast mode.
+            claude_model("claude-sonnet-5-5[1m]", "Sonnet 5.5 1M", FULL_EFFORT, false),
+            // CLI alias → Sonnet 5.5 (all five effort levels).
+            claude_model("sonnet", "Sonnet", FULL_EFFORT, false),
+            // CLI alias → Haiku 5.5 from claude-code 2.1.346, which supports
+            // effort (Haiku 4.5 did not).
+            claude_model("haiku", "Haiku", FULL_EFFORT, false),
         ],
     }
 }
@@ -435,41 +396,19 @@ fn codex_section() -> AgentModelSection {
         id: "codex".to_string(),
         label: "Codex".to_string(),
         status: AgentModelSectionStatus::Ready,
+        // Ordered by upstream priority in `codex debug models` (0.177.4).
+        // The `persistent` tier GPT-6.3 Astra also lists (a 24-hour turn
+        // budget) is deliberately not exposed.
         options: vec![
-            // GPT-6 Sol. Six reasoning levels, same set as GPT-5.6 Sol.
-            codex_model(
-                "gpt-6-sol",
-                "GPT-6 Sol",
-                &["low", "medium", "high", "xhigh", "max", "ultra"],
-            ),
-            // GPT-6 Astra. Five reasoning levels — `none` is explicitly
-            // unsupported upstream, and there is no `ultra` tier.
-            codex_model(
-                "gpt-6-astra",
-                "GPT-6 Astra",
-                &["low", "medium", "high", "xhigh", "max"],
-            ),
-            // GPT-6 Luna. Five reasoning levels — no `ultra` tier.
-            codex_model(
-                "gpt-6-luna",
-                "GPT-6 Luna",
-                &["low", "medium", "high", "xhigh", "max"],
-            ),
-            codex_model(
-                "gpt-5.6-sol",
-                "GPT-5.6 Sol",
-                &["low", "medium", "high", "xhigh", "max", "ultra"],
-            ),
-            codex_model(
-                "gpt-5.6-terra",
-                "GPT-5.6 Terra",
-                &["low", "medium", "high", "xhigh", "max", "ultra"],
-            ),
-            codex_model(
-                "gpt-5.6-luna",
-                "GPT-5.6 Luna",
-                &["low", "medium", "high", "xhigh", "max"],
-            ),
+            // Replaces GPT-6 Sol and GPT-5.6 Sol.
+            codex_model("gpt-6.2-sol", "GPT-6.2 Sol", ULTRA_EFFORT),
+            // Replaces GPT-6 Astra.
+            codex_model("gpt-6.3-astra", "GPT-6.3 Astra", ULTRA_EFFORT),
+            // Replaces GPT-5.6 Terra.
+            codex_model("gpt-6.1-terra", "GPT-6.1 Terra", ULTRA_EFFORT),
+            // Newest Luna; replaces GPT-5.6 Luna. No `ultra` tier.
+            codex_model("gpt-6-luna", "GPT-6 Luna", FULL_EFFORT),
+            // No verified same-family successor: kept, off by default.
             codex_model("gpt-5.5", "GPT-5.5", &["low", "medium", "high", "xhigh"]),
             codex_model("gpt-5.4", "GPT-5.4", &["low", "medium", "high", "xhigh"]),
             codex_model(
@@ -480,6 +419,9 @@ fn codex_section() -> AgentModelSection {
         ],
     }
 }
+
+const FULL_EFFORT: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+const ULTRA_EFFORT: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 
 fn custom_provider_options(
     custom: Vec<crate::provider::claude::ClaudeProviderModel>,
@@ -684,21 +626,29 @@ mod tests {
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "claude-fable-5[1m]",
+                "claude-fable-5-2[1m]",
                 "claude-opus-5-5[1m]",
-                "claude-opus-5[1m]",
-                "claude-opus-4-8[1m]",
-                "claude-opus-4-7[1m]",
-                "claude-opus-4-6[1m]",
                 "claude-sonnet-5-5[1m]",
                 "sonnet",
                 "haiku"
             ]
         );
+        // Fast mode exactly where claude-code 2.1.346 reports it.
+        assert_eq!(
+            sections[0]
+                .options
+                .iter()
+                .filter(|model| model.supports_fast_mode)
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["claude-fable-5-2[1m]", "claude-opus-5-5[1m]"]
+        );
+        // Every Claude entry, including the `haiku` alias (now Haiku 5.5),
+        // exposes all five effort levels.
         assert!(sections[0]
             .options
             .iter()
-            .any(|model| model.id == "claude-opus-4-6[1m]" && model.supports_fast_mode));
+            .all(|model| model.effort_levels == FULL_EFFORT));
 
         assert_eq!(sections[1].id, "codex");
         assert_eq!(sections[1].status, AgentModelSectionStatus::Ready);
@@ -709,12 +659,10 @@ mod tests {
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "gpt-6-sol",
-                "gpt-6-astra",
+                "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.1-terra",
                 "gpt-6-luna",
-                "gpt-5.6-sol",
-                "gpt-5.6-terra",
-                "gpt-5.6-luna",
                 "gpt-5.5",
                 "gpt-5.4",
                 "gpt-5.4-mini",
@@ -724,31 +672,16 @@ mod tests {
             .options
             .iter()
             .all(|model| model.supports_fast_mode));
-        // GPT-6 Sol leads; Astra and both Lunas have no `ultra` tier.
-        assert_eq!(
-            sections[1].options[0].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
-        );
-        assert_eq!(
-            sections[1].options[1].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            sections[1].options[2].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            sections[1].options[3].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
-        );
-        assert_eq!(
-            sections[1].options[4].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
-        );
-        assert_eq!(
-            sections[1].options[5].effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
+        // Sol / Astra / Terra have `ultra`; Luna does not; `persistent` is
+        // never exposed.
+        for option in &sections[1].options[..3] {
+            assert_eq!(option.effort_levels, ULTRA_EFFORT);
+        }
+        assert_eq!(sections[1].options[3].effort_levels, FULL_EFFORT);
+        assert!(sections[1]
+            .options
+            .iter()
+            .all(|model| !model.effort_levels.iter().any(|l| l == "persistent")));
 
         assert!(sections
             .iter()
@@ -780,12 +713,8 @@ mod tests {
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "claude-fable-5[1m]",
+                "claude-fable-5-2[1m]",
                 "claude-opus-5-5[1m]",
-                "claude-opus-5[1m]",
-                "claude-opus-4-8[1m]",
-                "claude-opus-4-7[1m]",
-                "claude-opus-4-6[1m]",
                 "claude-sonnet-5-5[1m]",
                 "sonnet",
                 "haiku",
@@ -793,21 +722,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections[0].options[9].provider_key.as_deref(),
+            sections[0].options[5].provider_key.as_deref(),
             Some("minimax")
         );
         assert_eq!(
-            sections[0].options[9].effort_levels,
+            sections[0].options[5].effort_levels,
             vec!["low", "medium", "high", "xhigh", "max"]
         );
-        assert!(!sections[0].options[9].supports_context_usage);
+        assert!(!sections[0].options[5].supports_context_usage);
         assert_eq!(sections[1].id, "codex");
     }
 
     #[test]
     fn resolve_claude_model() {
         let _env = crate::testkit::TestEnv::new("resolve-claude-model");
-        // The pinned Opus 4.8 1M id resolves to itself.
+        // The retired Opus 4.8 1M pin still resolves to itself, so sessions
+        // already on it keep running unchanged.
         let m = resolve_model("claude-opus-4-8[1m]", None);
         assert_eq!(m.provider, "claude");
         assert_eq!(m.cli_model, "claude-opus-4-8[1m]");
@@ -962,12 +892,10 @@ mod tests {
                 .map(|o| o.id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "gpt-6-sol",
-                "gpt-6-astra",
+                "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.1-terra",
                 "gpt-6-luna",
-                "gpt-5.6-sol",
-                "gpt-5.6-terra",
-                "gpt-5.6-luna",
                 "codex:hundun|custom-model",
             ]
         );
@@ -979,9 +907,8 @@ mod tests {
                 .map(|o| o.id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "claude-fable-5[1m]",
+                "claude-fable-5-2[1m]",
                 "claude-opus-5-5[1m]",
-                "claude-opus-5[1m]",
                 "claude-sonnet-5-5[1m]",
                 "sonnet",
                 "haiku",
@@ -990,26 +917,43 @@ mod tests {
     }
 
     #[test]
-    fn official_filter_can_reenable_hidden_opus_models() {
+    fn official_filter_carries_retired_enabled_ids_to_their_successors() {
         let base = model_sections_for_inputs(Vec::new(), Vec::new());
-        let filtered = apply_official_enabled_filter(
-            base,
-            // 4.8 dropped out of the default set when Opus 5 took its slot;
-            // settings must still be able to bring it back.
-            Some(&[
-                "claude-opus-4-8[1m]".to_string(),
-                "claude-opus-4-7[1m]".to_string(),
-            ]),
-            None,
+        // An explicit pre-refresh list (Daniel's actual settings shape).
+        let claude_enabled = successors::expand_retired_enabled_ids(
+            [
+                "claude-fable-5[1m]",
+                "haiku",
+                "claude-opus-5-5[1m]",
+                "claude-opus-4-8[1m]",
+            ]
+            .map(str::to_string)
+            .to_vec(),
         );
-        let claude = filtered.iter().find(|s| s.id == "claude").unwrap();
-        assert_eq!(
-            claude
+        let codex_enabled = successors::expand_retired_enabled_ids(
+            ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"]
+                .map(str::to_string)
+                .to_vec(),
+        );
+        let filtered =
+            apply_official_enabled_filter(base, Some(&claude_enabled), Some(&codex_enabled));
+        let ids = |id: &str| {
+            filtered
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
                 .options
                 .iter()
-                .map(|o| o.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["claude-opus-4-8[1m]", "claude-opus-4-7[1m]"]
+                .map(|o| o.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids("claude"),
+            vec!["claude-fable-5-2[1m]", "claude-opus-5-5[1m]", "haiku"]
+        );
+        assert_eq!(
+            ids("codex"),
+            vec!["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]
         );
     }
 
@@ -1134,89 +1078,28 @@ mod tests {
     }
 
     #[test]
-    fn official_claude_section_surfaces_fable_5_above_opus_lineage() {
+    fn official_claude_section_leads_with_fable_5_2_then_opus_5_5() {
         let sections = model_sections_for_inputs(Vec::new(), Vec::new());
         let claude = sections.iter().find(|s| s.id == "claude").unwrap();
-        let ids: Vec<&str> = claude.options.iter().map(|o| o.id.as_str()).collect();
-        // User-facing ordering: Fable 5 on top, then 5.5 (default), 5, 4.8,
-        // 4.7, 4.6.
-        assert_eq!(
-            &ids[..6],
-            &[
-                "claude-fable-5[1m]",
-                "claude-opus-5-5[1m]",
-                "claude-opus-5[1m]",
-                "claude-opus-4-8[1m]",
-                "claude-opus-4-7[1m]",
-                "claude-opus-4-6[1m]"
-            ],
-            "Fable 5 must lead, with Opus 5.5 (default) / 5 / 4.8 / 4.7 / 4.6 beneath it"
-        );
 
-        // Fable 5: most capable, leads the list, but is NOT the app default
-        // (too expensive) — `useEnsureDefaultModel` pins to the Opus 5 id.
-        // No fast mode (Opus 4.6+ only); full effort tiers incl. xhigh.
+        // Fable 5.2: most capable, leads the list, but is NOT the app default
+        // (`useEnsureDefaultModel` decides that). Fast mode per the CLI.
         let fable = &claude.options[0];
-        assert_eq!(fable.label, "Fable 5 1M");
-        assert_eq!(fable.cli_model, "claude-fable-5[1m]");
-        assert!(!fable.supports_fast_mode);
-        assert_eq!(
-            fable.effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
+        assert_eq!(fable.label, "Fable 5.2 1M");
+        assert_eq!(fable.cli_model, "claude-fable-5-2[1m]");
+        assert!(fable.supports_fast_mode);
 
-        // Opus 5.5: the app default selection, supports fast mode, and keeps
-        // the xhigh effort tier. Pinned to its explicit `[1m]` wire id.
-        let default = &claude.options[1];
-        assert_eq!(default.label, "Opus 5.5 1M");
-        assert_eq!(default.cli_model, "claude-opus-5-5[1m]");
-        assert!(default.supports_fast_mode, "Opus 5.5 supports fast mode");
-        assert_eq!(
-            default.effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
+        // Opus 5.5: pinned to its explicit `[1m]` wire id, fast mode.
+        let opus = &claude.options[1];
+        assert_eq!(opus.label, "Opus 5.5 1M");
+        assert_eq!(opus.cli_model, "claude-opus-5-5[1m]");
+        assert!(opus.supports_fast_mode);
 
-        // Opus 5: stays default-enabled beneath 5.5 as the cheaper Opus pick.
-        let opus5 = &claude.options[2];
-        assert_eq!(opus5.label, "Opus 5 1M");
-        assert_eq!(opus5.cli_model, "claude-opus-5[1m]");
-        assert!(opus5.supports_fast_mode, "Opus 5 supports fast mode");
-        assert_eq!(
-            opus5.effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
-
-        // Opus 4.8: still in the catalog so users can re-enable it from
-        // settings, though it is no longer in the default-enabled set.
-        let prev = &claude.options[3];
-        assert_eq!(prev.label, "Opus 4.8 1M");
-        assert_eq!(prev.cli_model, "claude-opus-4-8[1m]");
-        assert!(prev.supports_fast_mode, "Opus 4.8 supports fast mode");
-
-        // Explicit 4.7 pin: same effort tiers as before, still no fast mode.
-        let opus47 = &claude.options[4];
-        assert_eq!(opus47.label, "Opus 4.7 1M");
-        assert_eq!(opus47.cli_model, "claude-opus-4-7[1m]");
-        assert!(!opus47.supports_fast_mode);
-        assert_eq!(
-            opus47.effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
-
-        // 4.6 unchanged.
-        let opus46 = &claude.options[5];
-        assert_eq!(opus46.label, "Opus 4.6 1M");
-        assert!(opus46.supports_fast_mode);
-
-        // Sonnet 5.5: pinned 1M id, all five effort tiers, no fast mode.
-        let sonnet55 = &claude.options[6];
+        // Sonnet 5.5: pinned 1M id, no fast mode.
+        let sonnet55 = &claude.options[2];
         assert_eq!(sonnet55.label, "Sonnet 5.5 1M");
         assert_eq!(sonnet55.cli_model, "claude-sonnet-5-5[1m]");
         assert!(!sonnet55.supports_fast_mode);
-        assert_eq!(
-            sonnet55.effort_levels,
-            vec!["low", "medium", "high", "xhigh", "max"]
-        );
     }
 
     #[test]
