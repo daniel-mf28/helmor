@@ -28,7 +28,7 @@ Defaults on macOS. Every binding can be changed in
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘L | Focus the composer |
+| ⌘⌥L | Focus the composer |
 | Enter | Send (or steer, during a running turn) |
 | ⌘Enter | Queue instead of steer (and vice versa) |
 | ⇧Tab | Toggle plan mode |
@@ -70,6 +70,7 @@ Defaults on macOS. Every binding can be changed in
 | ⌘⌥T | Toggle light / dark theme |
 | ⌘+ / ⌘− / ⌘0 | Zoom in / out / reset |
 | ⌘, | Settings |
+| ⌘L | Turn Local LLM on or off |
 | ⇧⌥Space | Quick panel (floating window) |
 
 A global show/hide-Helmor hotkey is available but unbound by default — assign

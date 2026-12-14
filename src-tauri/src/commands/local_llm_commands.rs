@@ -49,9 +49,9 @@ pub async fn list_local_llm_discovered_models() -> CmdResult<Vec<DiscoveredLocal
 }
 
 /// Inspect an arbitrary `.gguf` file on disk and return its trained
-/// context window + estimated fp16 KV cache cost per token. The settings
-/// panel calls this for the user's Custom model path so the context
-/// slider can render real limits.
+/// context window, chat-memory cost per token and the memory budget on
+/// this Mac. The settings panel calls this for the user's Custom model
+/// path so the context slider can render real limits.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInspection {
@@ -59,11 +59,17 @@ pub struct ModelInspection {
     pub name: Option<String>,
     pub context_length: u32,
     pub kv_bytes_per_token: u32,
-    /// Bytes on disk across every shard: the memory the weights need.
+    /// Bytes the launch loads: every weight shard plus a vision projector.
     pub model_bytes: u64,
-    /// Pre-computed default with the current hardware tier, ready to
-    /// drop straight into the slider as the "Reset" target.
+    /// Pre-computed default with the current hardware, ready to drop
+    /// straight into the slider as the "Reset" target.
     pub default_context_tokens: u32,
+    /// Estimate inputs, so the panel shows the same math the default uses.
+    pub budget: local_llm::MemoryBudget,
+    /// `false` when even the smallest context doesn't fit beside the
+    /// weights with the system reserve intact (the default is then just
+    /// the floor, not a promise).
+    pub fits_min_context: bool,
 }
 
 #[tauri::command]
@@ -108,16 +114,16 @@ pub async fn inspect_local_llm_catalog_entry(
 
 fn build_inspection(path: &std::path::Path) -> anyhow::Result<ModelInspection> {
     let meta = local_llm::gguf::read_metadata(path)?;
-    let hw = local_llm::hardware::detect();
-    let default_context_tokens =
-        local_llm::compute_default_context_for_meta(&meta, hw.total_ram_gb);
+    let budget = local_llm::budget_for(&meta, path);
     Ok(ModelInspection {
         architecture: meta.architecture.clone(),
         name: meta.name.clone(),
         context_length: meta.context_length,
         kv_bytes_per_token: meta.kv_bytes_per_token(),
-        model_bytes: local_llm::discover::model_bytes(path),
-        default_context_tokens,
+        model_bytes: budget.weight_bytes,
+        default_context_tokens: local_llm::default_context_for_path(&meta, path),
+        fits_min_context: budget.fits(local_llm::MIN_CONTEXT_TOKENS),
+        budget,
     })
 }
 
@@ -177,99 +183,6 @@ pub async fn cancel_local_llm_download(
     Ok(())
 }
 
-/// Persist a per-model `-c` (runtime context tokens) override. The
-/// value is clamped to `[4096, entry.model_max_context_tokens]` and
-/// removed if it equals the catalog default. Restarts the server when
-/// it's running so the new context allocation takes effect.
-#[tauri::command]
-pub async fn set_local_llm_context_override(
-    app: AppHandle,
-    entry_id: String,
-    context_tokens: u32,
-) -> CmdResult<local_llm::Status> {
-    run_blocking(move || {
-        local_llm::set_context_override(&entry_id, context_tokens)?;
-        let manager = app.state::<local_llm::Manager>();
-        let prior = manager.status();
-        if prior.running || prior.starting {
-            // Fire-and-forget restart on a blocking thread. `ensure_started`
-            // short-circuits when the same model is live, so stop first —
-            // otherwise the new `-c` would never reach llama-server.
-            let app_clone = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let manager = app_clone.state::<local_llm::Manager>();
-                manager.stop();
-                if let Err(error) = manager.start() {
-                    tracing::warn!(
-                        error = ?error,
-                        "auto-restart after context override failed"
-                    );
-                }
-            });
-        }
-        Ok(manager.status())
-    })
-    .await
-}
-
-/// Switch the bundled llama-server over to the GGUF managed by the
-/// given catalog entry. File must already be downloaded. Fires a
-/// (re)start when Local LLM is enabled so the new model loads right
-/// away; the UI's polled status query surfaces Starting → Running.
-#[tauri::command]
-pub async fn activate_local_llm_model(
-    app: AppHandle,
-    entry_id: String,
-) -> CmdResult<local_llm::Status> {
-    run_blocking(move || {
-        let entry = local_llm::catalog::catalog()
-            .into_iter()
-            .find(|e| e.id == entry_id)
-            .with_context(|| format!("unknown catalog entry id: {entry_id}"))?;
-        let first_file = entry.files.first().context("catalog entry has no files")?;
-        let path = data_dir::local_llm_models_dir()?.join(first_file);
-        if !path.exists() {
-            anyhow::bail!("model file not yet downloaded: {}", path.display());
-        }
-        local_llm::set_active_model_path(path.display().to_string())?;
-
-        let manager = app.state::<local_llm::Manager>();
-        if local_llm::load_settings().enabled {
-            let app_clone = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let manager = app_clone.state::<local_llm::Manager>();
-                if let Err(error) = manager.start() {
-                    tracing::warn!(
-                        error = ?error,
-                        "auto-start after activate_local_llm_model failed"
-                    );
-                }
-            });
-        }
-        Ok(manager.status())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn start_local_llm(app: AppHandle) -> CmdResult<local_llm::Status> {
-    run_blocking(move || {
-        let manager = app.state::<local_llm::Manager>();
-        manager.start()
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn stop_local_llm(app: AppHandle) -> CmdResult<()> {
-    run_blocking(move || {
-        let manager = app.state::<local_llm::Manager>();
-        manager.stop();
-        Ok(())
-    })
-    .await
-}
-
 /// Connection params for the running server (URL + bearer token + alias).
 /// `None` while stopped / starting / crashed. Voice Pilot reads this to
 /// POST chat completions directly into the user's configured brain.
@@ -278,4 +191,64 @@ pub async fn get_local_llm_endpoint(
     manager: State<'_, local_llm::Manager>,
 ) -> CmdResult<Option<local_llm::Endpoint>> {
     Ok(manager.endpoint())
+}
+
+/// What `session_id`'s local turn is doing before its first output:
+/// loading the model, restoring its saved chat, or reading the
+/// conversation (tokens read so far, out of the size its last turn ended
+/// at). `None` when it isn't waiting on the local model — cloud turns
+/// always get `None`.
+#[tauri::command]
+pub async fn get_local_llm_reading_progress(
+    app: AppHandle,
+    session_id: String,
+) -> CmdResult<Option<local_llm::ReadingProgress>> {
+    run_blocking(move || {
+        let progress = app
+            .state::<local_llm::Manager>()
+            .reading_progress(&session_id)
+            .or_else(|| {
+                crate::agents::local_turn::is_local_start_pending(&session_id)
+                    .then(|| local_llm::ReadingProgress::stage(local_llm::ReadingStage::Loading))
+            });
+        Ok(progress.map(|mut progress| {
+            if progress.stage == local_llm::ReadingStage::Reading {
+                progress.total = last_context_tokens(&session_id);
+            }
+            progress
+        }))
+    })
+    .await
+}
+
+/// Context size recorded when the session's last turn ended — the best
+/// available estimate of the prompt now being read.
+fn last_context_tokens(session_id: &str) -> Option<u32> {
+    let raw = crate::models::sessions::get_session_context_usage(session_id)
+        .ok()
+        .flatten()?;
+    used_tokens(&raw)
+}
+
+fn used_tokens(raw_meta: &str) -> Option<u32> {
+    let meta: serde_json::Value = serde_json::from_str(raw_meta).ok()?;
+    meta["usedTokens"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+}
+
+#[cfg(test)]
+mod reading_progress_tests {
+    use super::used_tokens;
+
+    #[test]
+    fn total_comes_from_the_last_recorded_context_size() {
+        assert_eq!(
+            used_tokens(r#"{"modelId":"m","usedTokens":70123,"maxTokens":131072,"percentage":53}"#),
+            Some(70_123)
+        );
+        assert_eq!(used_tokens(r#"{"usedTokens":0}"#), None);
+        assert_eq!(used_tokens("not json"), None);
+    }
 }

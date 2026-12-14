@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	DEFAULT_SETTINGS,
 	DEFAULT_START_SURFACE_PREFERENCES,
 	getPreloadedSettings,
 	LEGACY_SETTING_KEYS,
 	loadSettings,
+	newerLocalLlm,
 	readRepoPreference,
 	saveSettings,
 	writeRepoPreference,
@@ -252,6 +254,78 @@ describe("settings", () => {
 				}),
 			}),
 		);
+	});
+
+	it("never writes Local LLM through the generic save (backend-owned row)", async () => {
+		invokeMock.mockResolvedValue(undefined);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		await saveSettings({
+			zoomLevel: 1.1,
+			localLlm: {
+				...DEFAULT_SETTINGS.localLlm,
+				enabled: true,
+				model: "/stale/old.gguf",
+				contextOverrides: { "custom:/stale/old.gguf": 4096 },
+			},
+		});
+		warn.mockRestore();
+
+		const touchedLocalLlm = invokeMock.mock.calls.some(
+			([command, args]) =>
+				command === "update_local_llm_settings" ||
+				JSON.stringify(args ?? {}).includes("app.local_llm"),
+		);
+		expect(touchedLocalLlm).toBe(false);
+		expect(invokeMock).toHaveBeenCalledWith("update_app_settings", {
+			settingsMap: { "app.zoom_level": "1.1" },
+		});
+	});
+
+	it("keeps the newer Local LLM copy by revision", () => {
+		const older = {
+			...DEFAULT_SETTINGS.localLlm,
+			thinking: false,
+			revision: 4,
+		};
+		const newer = { ...DEFAULT_SETTINGS.localLlm, thinking: true, revision: 5 };
+		expect(newerLocalLlm(newer, older)).toBe(newer);
+		expect(newerLocalLlm(older, newer)).toBe(newer);
+		expect(newerLocalLlm(undefined, older)).toBe(older);
+	});
+
+	it("reports a failed save inside the app instead of swallowing it", async () => {
+		invokeMock.mockRejectedValue(new Error("disk full"));
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		Object.defineProperty(window, "__TAURI_INTERNALS__", {
+			value: {},
+			configurable: true,
+		});
+		try {
+			await expect(saveSettings({ zoomLevel: 1.1 })).rejects.toThrow(
+				"disk full",
+			);
+		} finally {
+			delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+			errorSpy.mockRestore();
+		}
+		// Outside the desktop app there's no backend; stay quiet.
+		await expect(saveSettings({ zoomLevel: 1.1 })).resolves.toBeUndefined();
+	});
+
+	it("parses the idle unload setting and rejects odd values", async () => {
+		invokeMock.mockResolvedValue({
+			"app.local_llm": JSON.stringify({ enabled: true, idleSleepMinutes: 30 }),
+		});
+		expect((await loadSettings()).localLlm.idleSleepMinutes).toBe(30);
+		invokeMock.mockResolvedValue({
+			"app.local_llm": JSON.stringify({ enabled: true, idleSleepMinutes: 7 }),
+		});
+		expect((await loadSettings()).localLlm.idleSleepMinutes).toBe(5);
+		invokeMock.mockResolvedValue({
+			"app.local_llm": JSON.stringify({ enabled: true }),
+		});
+		expect((await loadSettings()).localLlm.idleSleepMinutes).toBe(5);
 	});
 
 	it("readRepoPreference returns record entry, falls back, and tolerates missing repoId", () => {

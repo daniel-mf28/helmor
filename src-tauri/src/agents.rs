@@ -270,20 +270,37 @@ pub async fn send_agent_message_stream(
     let stream_id = Uuid::new_v4().to_string();
     let active_streams = app.state::<ActiveStreams>();
 
-    // On-device model: load it (bounded, cancellable by Stop) before the
-    // turn starts. A failure rejects the send — never a cloud fallback.
-    let local_endpoint = if model.local {
-        // A picker choice naming a specific file switches the active model
-        // first; the server restarts onto it when it differs.
-        if let Some(path) = crate::local_llm::discover::path_from_model_id(&request.model_id) {
+    // On-device model: reserve + load it (bounded, cancellable by Stop)
+    // before the turn starts. A failure rejects the send — never a cloud
+    // fallback. The reservation (lease) travels with the stream so the
+    // server can't be restarted or switched under this turn.
+    let (local_endpoint, local_lease) = if model.local {
+        // A picker choice naming a specific file: the manager switches to
+        // it only if no other chat is using a different local model.
+        let requested = crate::local_llm::discover::path_from_model_id(&request.model_id);
+        if let Some(path) = requested {
             if !std::path::Path::new(path).is_file() {
                 return Err(anyhow::anyhow!("Local model file not found: {path}").into());
             }
-            crate::local_llm::set_active_model_path(path.to_string())?;
         }
-        Some(local_turn::ensure_local_for_turn(&app, request.helmor_session_id.as_deref()).await?)
+        let reservation = local_turn::ensure_local_for_turn(
+            &app,
+            request.helmor_session_id.as_deref(),
+            requested.map(str::to_string),
+        )
+        .await?;
+        if reservation.model_changed {
+            // Keep Settings > Local LLM in step with the picker.
+            crate::ui_sync::publish(
+                &app,
+                crate::ui_sync::UiMutationEvent::SettingsChanged {
+                    key: Some("app.local_llm".to_string()),
+                },
+            );
+        }
+        (Some(reservation.endpoint), Some(reservation.lease))
     } else {
-        None
+        (None, None)
     };
     let local_config_dir = if model.local {
         Some(local_turn::local_claude_config_dir()?.display().to_string())
@@ -320,6 +337,7 @@ pub async fn send_agent_message_stream(
         &request,
         &working_directory,
         local,
+        local_lease,
     )
 }
 

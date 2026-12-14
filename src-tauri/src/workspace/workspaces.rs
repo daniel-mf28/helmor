@@ -1593,6 +1593,8 @@ pub fn permanently_delete_workspace(workspace_id: &str) -> Result<()> {
         .transaction()
         .context("Failed to start delete workspace transaction")?;
 
+    let session_ids =
+        crate::models::sessions::session_ids_in_workspace(&transaction, workspace_id)?;
     transaction
         .execute(
             "DELETE FROM session_messages WHERE session_id IN (SELECT id FROM sessions WHERE workspace_id = ?1)",
@@ -1630,6 +1632,7 @@ pub fn permanently_delete_workspace(workspace_id: &str) -> Result<()> {
     transaction
         .commit()
         .context("Failed to commit delete workspace transaction")?;
+    crate::local_llm::chat_state::forget_sessions(&session_ids);
 
     // Clean up in-memory caches for the deleted workspace.
     super::branching::clear_prefetch_rate_limit(workspace_id);

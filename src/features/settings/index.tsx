@@ -611,10 +611,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
 							{activeSection === "experimental" && (
 								<SettingsGroup>
-									<LocalLlmPanel
-										settings={settings}
-										updateSettings={updateSettings}
-									/>
+									<LocalLlmPanel settings={settings} />
 								</SettingsGroup>
 							)}
 

@@ -334,7 +334,43 @@ fn local_turn_points_claude_agent_at_the_local_server_only() {
         params["claudeEnvironment"]["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"],
         "8192"
     );
+    // Single-slot server: no side requests (session title) and no
+    // per-conversation billing line, so the cached prompt prefix survives.
+    assert_eq!(
+        params["claudeEnvironment"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"],
+        "1"
+    );
+    assert_eq!(
+        params["claudeEnvironment"]["CLAUDE_CODE_ATTRIBUTION_HEADER"],
+        "0"
+    );
     assert_yaml_snapshot!("params_with_local_model", &params);
+}
+
+#[test]
+fn cloud_claude_turns_keep_the_attribution_header() {
+    let env = TestEnv::new();
+    seed_workspace_session(&env.connection(), "w-ah", "s-ah", None);
+
+    let mut custom = base_input(Some("s-ah"));
+    custom.claude_base_url = Some("https://api.example.com/anthropic");
+    custom.claude_auth_token = Some("sk-test");
+    let mut subscription = base_input(Some("s-ah"));
+    subscription.claude_config_dir = Some("/Users/me/.claude-personal");
+
+    for params in [
+        build(base_input(Some("s-ah"))),
+        build(custom),
+        build(subscription),
+    ] {
+        let env = params.get("claudeEnvironment");
+        assert!(env
+            .and_then(|e| e.get("CLAUDE_CODE_ATTRIBUTION_HEADER"))
+            .is_none());
+        assert!(env
+            .and_then(|e| e.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+            .is_none());
+    }
 }
 
 #[test]

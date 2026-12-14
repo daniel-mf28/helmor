@@ -228,7 +228,8 @@ export function useAppShellState({
 	useUiSyncBridge({
 		queryClient,
 		processPendingCliSends: data.pendingQueueActions.processPendingCliSends,
-		reloadSettings: () => publishShellEvent({ type: "reload-settings" }),
+		reloadSettings: (key) =>
+			publishShellEvent({ type: "reload-settings", key }),
 		// Quick-panel "Open in Helmor": only the main window navigates.
 		onWorkspaceReveal: isQuickPanelWindow ? undefined : handleWorkspaceReveal,
 	});

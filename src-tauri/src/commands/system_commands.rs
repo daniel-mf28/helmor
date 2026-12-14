@@ -1783,6 +1783,11 @@ pub fn cleanup_before_exit(app: &tauri::AppHandle, force: bool) {
     // 1. Stop filesystem watchers so no new events arrive.
     app.state::<git_watcher::GitWatcherManager>().shutdown();
 
+    // Keep the local chat's model memory for next time (only when chat
+    // state on disk is on and a chat is idle in the slot); bounded so
+    // quit can't hang, then the server is stopped.
+    app.state::<crate::local_llm::Manager>().shutdown();
+
     // 2. If tasks are in flight, gracefully stop every active stream.
     if force {
         let sidecar = app.state::<sidecar::ManagedSidecar>();

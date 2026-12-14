@@ -42,9 +42,7 @@ impl Manager {
         branch_rename_prompt: Option<&str>,
         generate_branch: bool,
     ) -> Result<(String, Option<String>)> {
-        if !self.is_ready() {
-            anyhow::bail!("Local LLM not ready");
-        }
+        let admission = self.admit_title()?;
 
         // Long user messages (e.g. a pasted error log as the first
         // prompt) get middle-truncated to fit the active model's
@@ -54,7 +52,7 @@ impl Manager {
             self.fit_user_message_to_context(TITLE_SYSTEM_PROMPT, user_message);
 
         let user = build_title_prompt(&trimmed_user_message, branch_rename_prompt, generate_branch);
-        let raw = self.chat(TITLE_SYSTEM_PROMPT, &user, TITLE_TIMEOUT)?;
+        let raw = self.chat(&admission, TITLE_SYSTEM_PROMPT, &user, TITLE_TIMEOUT)?;
         let (title, branch_name) = parse_title_response(&raw);
 
         if title.is_empty() {
@@ -66,12 +64,19 @@ impl Manager {
         Ok((title, branch_name))
     }
 
-    /// `enabled && server running` — gates whether a title attempt is
-    /// even worth trying. Re-uses `status()` so the same liveness check
-    /// the UI sees drives the cascade decision.
-    fn is_ready(&self) -> bool {
-        let status = self.status();
-        status.enabled && status.running
+    /// Use the local model for a title only when it's loaded AND no
+    /// coding chat has used this server instance. A sleeping model would
+    /// reload (tens of seconds for a big one) just for a title. A chat's
+    /// conversation may sit in the single slot between turns, and a title
+    /// would overwrite it — the next turn would re-read the conversation.
+    /// Refusal falls through to the existing title cascade in
+    /// `generate_session_title`; with no cascade provider, no title.
+    fn admit_title(&self) -> Result<super::manager::BackgroundAdmission> {
+        if self.status().phase != super::Phase::Ready || !self.is_awake_now() {
+            anyhow::bail!("Local LLM not ready");
+        }
+        self.admit_background()
+            .map_err(|refusal| anyhow::anyhow!("Local LLM title skipped: {refusal:?}"))
     }
 }
 

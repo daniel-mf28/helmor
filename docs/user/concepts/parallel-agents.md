@@ -30,7 +30,7 @@ needs you — configurable in Settings → General.
   backwards)
 - **⌘⌥↑ / ⌘⌥↓** — previous / next workspace in the sidebar
 - **⌘⇧F** — filter and sort the sidebar
-- **⌘L** — jump focus straight to the composer
+- **⌘⌥L** — jump focus straight to the composer
 
 ## Organizing the fleet
 

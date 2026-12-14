@@ -29,7 +29,6 @@ pub struct ServerInstance {
     pub child: Child,
     pub port: u16,
     pub token: String,
-    pub model_path: String,
     pub pid_path: PathBuf,
     pub log_tag: &'static str,
 }
@@ -51,12 +50,13 @@ impl Drop for ServerInstance {
 /// and `logs_dir` are set up by the caller because the LLM and STT
 /// managers share the same cache dir but write to different log paths.
 pub struct SpawnArgs {
-    pub model_path: String,
     pub llama_args: Vec<String>,
     pub pid_path: PathBuf,
     pub hf_home: PathBuf,
     pub logs_dir: PathBuf,
     pub log_tag: &'static str,
+    /// Set to abandon the load (Local LLM switched off while loading).
+    pub cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Bind to an OS-assigned port and immediately drop the listener so
@@ -155,7 +155,7 @@ pub fn spawn(args: SpawnArgs) -> Result<ServerInstance> {
     let pid = child.id();
     let last_stderr = pipe_child_logs(args.log_tag, &mut child);
 
-    if let Err(error) = wait_for_server(port, &token, &mut child, &last_stderr) {
+    if let Err(error) = wait_for_server(port, &token, &mut child, &last_stderr, &args.cancel) {
         // Health check failed — kill the child we just spawned so it
         // doesn't linger when we return Err to the caller. Without this
         // an unhealthy server would orphan since `ServerInstance` is
@@ -171,7 +171,6 @@ pub fn spawn(args: SpawnArgs) -> Result<ServerInstance> {
         child,
         port,
         token,
-        model_path: args.model_path,
         pid_path: args.pid_path,
         log_tag: args.log_tag,
     })
@@ -236,11 +235,15 @@ fn explain_startup_error(stderr: &str) -> String {
     stderr.to_string()
 }
 
+/// Error text of a load abandoned via `SpawnArgs::cancel`.
+pub const LOAD_CANCELLED: &str = "Local model loading was cancelled";
+
 fn wait_for_server(
     port: u16,
     token: &str,
     child: &mut Child,
     last_stderr: &Arc<Mutex<Option<String>>>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<()> {
     let endpoint = format!("http://127.0.0.1:{port}/v1/models");
     let client = reqwest::blocking::Client::builder()
@@ -254,6 +257,9 @@ fn wait_for_server(
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut last_error: Option<String> = None;
     while Instant::now() < deadline {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!(LOAD_CANCELLED);
+        }
         // Early-exit: if the child has already died (model file missing,
         // bad args, etc.) there's no point polling HTTP for another
         // minute. Quote the last stderr line so the caller has

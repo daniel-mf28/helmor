@@ -72,17 +72,25 @@ fn is_chat_model_file(path: &Path) -> bool {
 /// Total bytes on disk for a model, counting every shard of a multi-part
 /// GGUF (`Name-00001-of-00003.gguf` + its siblings). 0 when unreadable.
 pub fn model_bytes(path: &Path) -> u64 {
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    model_files(path)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Every file of a model: the path itself, or all shards of a multi-part
+/// GGUF (whether or not they exist on disk).
+pub fn model_files(path: &Path) -> Vec<PathBuf> {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return 0;
+        return Vec::new();
     };
     let Some((prefix, total)) = shard_parts(name) else {
-        return size(path);
+        return vec![path.to_path_buf()];
     };
     let dir = path.parent().unwrap_or(Path::new(""));
     (1..=total)
-        .map(|i| size(&dir.join(format!("{prefix}-{i:05}-of-{total:05}.gguf"))))
-        .sum()
+        .map(|i| dir.join(format!("{prefix}-{i:05}-of-{total:05}.gguf")))
+        .collect()
 }
 
 /// `("Name", 3)` for `Name-00001-of-00003.gguf`.

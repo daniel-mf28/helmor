@@ -1,11 +1,12 @@
 //! Context-window budgeting: pick the right `-c` for the active model.
 //! Every input (trained max, KV bytes/token) comes from the GGUF
-//! header — catalog estimates are deliberately not used, so the panel
-//! display and the value llama-server actually allocates can't drift.
+//! header and the weight files on disk — catalog estimates are
+//! deliberately not used, so the panel display and the value
+//! llama-server actually allocates can't drift.
 
 use anyhow::{Context, Result};
 
-use super::{catalog, gguf, hardware, settings::load_settings, SETTINGS_KEY};
+use super::{budget::MemoryBudget, catalog, gguf, hardware, settings::mutate_settings};
 
 /// Lower bound for the `-c` slider — going below 4K breaks routing on
 /// non-trivial prompts.
@@ -25,8 +26,7 @@ pub(super) fn resolve_context_for_path(model_path: &str) -> u32 {
     if model_path.trim().is_empty() {
         return catalog::FALLBACK_CONTEXT_TOKENS;
     }
-    let settings = load_settings();
-    let total_ram_gb = hardware::detect().total_ram_gb;
+    let settings = super::settings::load_settings();
     let path = std::path::Path::new(model_path);
     let meta = match gguf::read_metadata(path) {
         Ok(meta) => meta,
@@ -44,7 +44,33 @@ pub(super) fn resolve_context_for_path(model_path: &str) -> u32 {
     if let Some(&override_value) = settings.context_overrides.get(&override_key) {
         return override_value.clamp(MIN_CONTEXT_TOKENS, meta.context_length);
     }
-    compute_default_context_for_meta(&meta, total_ram_gb)
+    default_context_for_path(&meta, path)
+}
+
+/// `--cache-ram` (MiB) for `model_path` at `context_tokens`: the bounded
+/// prompt cache the memory estimate counts. `0` (disabled) when the
+/// header can't be read — never llama.cpp's unbudgeted 8 GiB default.
+pub(super) fn prompt_cache_mib_for_path(model_path: &str, context_tokens: u32) -> u32 {
+    let path = std::path::Path::new(model_path);
+    match gguf::read_metadata(path) {
+        Ok(meta) => budget_for(&meta, path).prompt_cache_mib(context_tokens),
+        // Unknown shape: a modest cache, never none.
+        Err(_) => 2048,
+    }
+}
+
+/// Hardware-aware default for a model file on this machine.
+pub fn default_context_for_path(meta: &gguf::ModelMetadata, path: &std::path::Path) -> u32 {
+    compute_default_context(&budget_for(meta, path), meta.context_length)
+}
+
+/// The memory budget for `path` on this machine.
+pub fn budget_for(meta: &gguf::ModelMetadata, path: &std::path::Path) -> MemoryBudget {
+    MemoryBudget::new(
+        hardware::detect().total_ram_gb,
+        super::launch::weight_bytes(path),
+        meta.kv_bytes_per_token(),
+    )
 }
 
 /// Settings-map key for `context_overrides` entries on user-supplied
@@ -67,41 +93,28 @@ fn override_key_for_path(model_path: &str) -> String {
     custom_override_key(model_path)
 }
 
-/// Hardware-aware default `-c` driven by GGUF metadata. Picks the
-/// largest preset (powers of 2 from 4K to 256K) that:
-///   - stays under the model's trained context window
-///   - fits inside `(total_ram − os_reserve)` after the KV cache cost
-///
-/// `os_reserve` is `min(8 GB, total_ram × 10 %)`. Model-weight
-/// footprint isn't subtracted — the GGUF header doesn't carry it and
-/// `llama-server` caps its own allocation, so over-budgeting here just
-/// means the chosen preset gets clamped at startup, not OOMs.
-pub fn compute_default_context_for_meta(meta: &gguf::ModelMetadata, total_ram_gb: u8) -> u32 {
-    pick_best_preset(total_ram_gb, meta.kv_bytes_per_token(), meta.context_length)
-}
-
-fn pick_best_preset(
-    total_ram_gb: u8,
-    kv_bytes_per_token: u32,
-    model_max_context_tokens: u32,
-) -> u32 {
-    if total_ram_gb == 0 {
+/// Largest preset (powers of 2 from 4K to 256K) that stays under the
+/// model's trained window AND fits beside the weights, runtime overhead
+/// and the system reserve. When even 4K doesn't fit (or RAM is unknown)
+/// this returns the 4K floor — callers must use [`MemoryBudget::fits`]
+/// to tell the user it doesn't fit rather than implying it's safe.
+pub fn compute_default_context(budget: &MemoryBudget, model_max_context_tokens: u32) -> u32 {
+    let Some(max_tokens) = budget.max_fitting_tokens() else {
         return MIN_CONTEXT_TOKENS;
-    }
-    let total = u64::from(total_ram_gb) * 1_073_741_824;
-    let os_reserve = (8u64 * 1_073_741_824).min(((total as f64) * 0.10) as u64);
-    let available = total.saturating_sub(os_reserve);
-    let kv_per = u64::from(kv_bytes_per_token).max(1);
-    let max_tokens = (available / kv_per) as u32;
+    };
     let mut best = MIN_CONTEXT_TOKENS;
     for &preset in CONTEXT_PRESETS {
-        if preset > model_max_context_tokens {
-            break;
-        }
-        if preset > max_tokens {
+        if preset > model_max_context_tokens || u64::from(preset) > max_tokens {
             break;
         }
         best = preset;
+    }
+    // Weights close to RAM leave no strict room, yet such models run (the
+    // weights page from disk). Don't default them below what a coding
+    // chat needs when the non-reclaimable part still fits.
+    let coding_floor = super::MIN_AGENT_CONTEXT_TOKENS.min(model_max_context_tokens);
+    if best < coding_floor && budget.fits(coding_floor) {
+        best = coding_floor;
     }
     best
 }
@@ -113,8 +126,8 @@ fn pick_best_preset(
 /// Both catalog entries and custom paths route through the GGUF
 /// metadata — the panel only renders the slider once inspect has
 /// succeeded, so by the time this is called we're guaranteed to have a
-/// real file to read.
-pub fn set_context_override(entry_id: &str, value: u32) -> Result<()> {
+/// real file to read. Returns the value actually saved (after clamping).
+pub fn set_context_override(entry_id: &str, value: u32) -> Result<u32> {
     let path = if let Some(custom_path) = entry_id.strip_prefix("custom:") {
         std::path::PathBuf::from(custom_path)
     } else {
@@ -128,78 +141,86 @@ pub fn set_context_override(entry_id: &str, value: u32) -> Result<()> {
     let meta = gguf::read_metadata(&path)
         .with_context(|| format!("read GGUF metadata for override target: {}", path.display()))?;
     let clamped = value.clamp(MIN_CONTEXT_TOKENS, meta.context_length);
-    let default = compute_default_context_for_meta(&meta, hardware::detect().total_ram_gb);
+    let default = default_context_for_path(&meta, &path);
 
-    let mut settings = load_settings();
-    if clamped == default {
-        settings.context_overrides.remove(entry_id);
-    } else {
-        settings
-            .context_overrides
-            .insert(entry_id.to_string(), clamped);
-    }
-    crate::settings::upsert_setting_json(SETTINGS_KEY, &settings)
-        .context("persist Local LLM context override")?;
-    Ok(())
+    mutate_settings(|settings| {
+        if clamped == default {
+            settings.context_overrides.remove(entry_id);
+        } else {
+            settings
+                .context_overrides
+                .insert(entry_id.to_string(), clamped);
+        }
+        Ok(())
+    })
+    .context("persist Local LLM context override")?;
+    Ok(clamped)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Build a synthetic GGUF metadata that yields exactly
-    /// `kv_bytes_per_token` from the formula
-    /// `4 × kv_heads × head_dim × layers`. Holding kv_heads / head_count /
-    /// block_count at 1 leaves `embedding_length = kv_bytes_per_token / 4`.
-    fn meta(context_length: u32, kv_bytes_per_token: u32) -> gguf::ModelMetadata {
-        gguf::ModelMetadata {
-            architecture: "test".into(),
-            name: None,
-            context_length,
-            block_count: 1,
-            embedding_length: kv_bytes_per_token / 4,
-            head_count: 1,
-            kv_head_count: 1,
-            chat_template: None,
-            key_length: None,
-            value_length: None,
-            kv_layer_count: None,
-            has_indexer: false,
-        }
+    const GIB: u64 = 1_073_741_824;
+
+    fn budget(ram_gb: u8, weights: u64, kv: u32) -> MemoryBudget {
+        MemoryBudget::new(ram_gb, weights, kv)
     }
 
     #[test]
     fn picks_largest_preset_within_model_max_and_ram() {
-        // 64 KB/token at 16 GB → reserve = 1.6 GB → 14.4 GB / 64 KB ≈
-        // 235K tokens; clamps to model_max 128K.
-        let m = meta(131_072, 65_536);
-        assert_eq!(compute_default_context_for_meta(&m, 16), 131_072);
+        // 16 GB, 2 GB weights, 64 KB/token: room ≈ 16−4−2−0.5 = 9.5 GB
+        // ≈ 155K tokens → 128K preset, also the trained max.
+        assert_eq!(
+            compute_default_context(&budget(16, 2 * GIB, 65_536), 131_072),
+            131_072
+        );
     }
 
     #[test]
-    fn scales_down_when_kv_eats_ram() {
-        // 256 KB/token at 32 GB → reserve = 3.2 GB → 28.8 GB / 256 KB ≈
-        // 117K → next preset down = 64K.
-        let m = meta(262_144, 262_144);
-        assert_eq!(compute_default_context_for_meta(&m, 32), 65_536);
+    fn weights_shrink_the_default() {
+        // Same model shape, but 20 GB of weights on a 32 GB Mac:
+        // room ≈ 32−4.8−20−1 = 6.2 GB ≈ 101K tokens → 64K.
+        assert_eq!(
+            compute_default_context(&budget(32, 20 * GIB, 65_536), 262_144),
+            65_536
+        );
+        // Ignoring the weights would have picked 256K.
+        assert_eq!(
+            compute_default_context(&budget(32, 0, 65_536), 262_144),
+            262_144
+        );
     }
 
     #[test]
-    fn returns_min_when_kv_too_expensive_for_host() {
-        // 4 MB/token at 16 GB → max_tokens ≈ 3.6K, below the 4K floor.
-        let m = meta(262_144, 4_194_304);
-        assert_eq!(compute_default_context_for_meta(&m, 16), MIN_CONTEXT_TOKENS);
+    fn weights_near_ram_default_to_the_coding_floor_not_4k() {
+        // 26.8 GB of weights on 32 GB: no strict room, but the model runs
+        // (weights page from disk), so default to what coding needs.
+        let b = budget(32, (26.8 * GIB as f64) as u64, 26_000);
+        assert_eq!(compute_default_context(&b, 262_144), 32_768);
+        assert!(b.fits(32_768));
+    }
+
+    #[test]
+    fn stays_at_the_floor_when_even_coding_context_cannot_fit() {
+        // 8 GB Mac, 256 KB/token: 32K would need 8 GB of chat memory.
+        let b = budget(8, 6 * GIB, 262_144);
+        assert_eq!(compute_default_context(&b, 262_144), MIN_CONTEXT_TOKENS);
+        assert!(!b.fits(32_768));
     }
 
     #[test]
     fn returns_min_on_unknown_hardware() {
-        let m = meta(131_072, 65_536);
-        assert_eq!(compute_default_context_for_meta(&m, 0), MIN_CONTEXT_TOKENS);
+        let b = budget(0, GIB, 65_536);
+        assert_eq!(compute_default_context(&b, 131_072), MIN_CONTEXT_TOKENS);
+        assert!(!b.fits(MIN_CONTEXT_TOKENS));
     }
 
     #[test]
     fn huge_macs_reach_model_max() {
-        let m = meta(262_144, 65_536);
-        assert_eq!(compute_default_context_for_meta(&m, 255), 262_144);
+        assert_eq!(
+            compute_default_context(&budget(255, 30 * GIB, 65_536), 262_144),
+            262_144
+        );
     }
 }

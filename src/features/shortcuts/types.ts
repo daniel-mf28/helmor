@@ -34,6 +34,7 @@ export type ShortcutId =
 	| "action.fixErrors"
 	| "action.openPullRequest"
 	| "composer.focus"
+	| "localLlm.toggle"
 	| "composer.togglePlanMode"
 	| "composer.toggleTerminalMode"
 	| "composer.openModelPicker"

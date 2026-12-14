@@ -14,7 +14,8 @@ export type ShellEvent =
 			type: "open-settings";
 			section?: SettingsSection;
 	  }
-	| { type: "reload-settings" }
+	/** `key` = the settings row that changed; absent/null = reload all. */
+	| { type: "reload-settings"; key?: string | null }
 	| { type: "open-model-picker" }
 	// `mode` is a one-shot override: when set, the start surface forces the
 	// composer into that mode for this open without touching the user's

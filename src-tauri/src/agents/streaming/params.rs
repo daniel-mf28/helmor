@@ -206,7 +206,7 @@ pub fn local_agent_env(
     {
         env.insert(key.to_string(), Value::from("1"));
     }
-    let pairs: [(&str, &str); 20] = [
+    let pairs: [(&str, &str); 21] = [
         ("ANTHROPIC_BASE_URL", &endpoint.url),
         ("ANTHROPIC_AUTH_TOKEN", &endpoint.token),
         // Blank any inherited API key so only the local token is sent.
@@ -217,7 +217,17 @@ pub fn local_agent_env(
         ("ANTHROPIC_DEFAULT_SONNET_MODEL", model),
         ("ANTHROPIC_DEFAULT_OPUS_MODEL", model),
         ("ANTHROPIC_DEFAULT_FABLE_MODEL", model),
+        // Also stops the CLI's first-turn session-title request, which
+        // would otherwise run on the model's single slot ahead of the turn
+        // and push the conversation out (measured on claude-code 2.1.346).
         ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        // Drops the billing line from the top of the system prompt. It
+        // carries a per-conversation hash (and changes after compaction),
+        // so with it a new chat, a switch between chats or a compaction
+        // re-reads the whole prompt; without it the shared instructions and
+        // tool list stay cached on the server. Measured on the tiny model
+        // with no host cache: switching chats re-read 2,539 -> 337 tokens.
+        ("CLAUDE_CODE_ATTRIBUTION_HEADER", "0"),
         ("DISABLE_TELEMETRY", "1"),
         ("DISABLE_ERROR_REPORTING", "1"),
         ("DISABLE_AUTOUPDATER", "1"),
@@ -459,6 +469,22 @@ pub fn lookup_workspace_repo_root_path(helmor_session_id: Option<&str>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_env_keeps_the_single_slot_prefix_stable() {
+        let endpoint = crate::local_llm::AgentEndpoint {
+            url: "http://127.0.0.1:1".to_string(),
+            token: "t".to_string(),
+            context_tokens: 32_768,
+        };
+        for (thinking, instructions) in [(false, false), (true, true)] {
+            let env = local_agent_env(&endpoint, None, thinking, instructions);
+            // No first-turn title request competing for the one slot.
+            assert_eq!(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1");
+            // No per-conversation billing line at the top of the prompt.
+            assert_eq!(env["CLAUDE_CODE_ATTRIBUTION_HEADER"], "0");
+        }
+    }
 
     fn with_test_db<F: FnOnce(&rusqlite::Connection)>(name: &str, f: F) {
         let dir = tempfile::tempdir().unwrap();

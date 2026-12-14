@@ -169,15 +169,44 @@ export function isCodexProvider(provider: string | null | undefined): boolean {
 	return provider === "codex" || (provider?.startsWith("codex:") ?? false);
 }
 
+/** What the local model runtime is doing, as the user should read it.
+ *  A live server process is NOT the same as a loaded model: with idle
+ *  unload on, the model sleeps (weights + chat memory freed) and reloads
+ *  on the next request. */
+export type LocalLlmPhase =
+	| "disabled"
+	| "stopped"
+	| "loading"
+	| "sleeping"
+	| "ready"
+	| "error";
+
 export type LocalLlmStatus = {
 	enabled: boolean;
 	runtimeFound: boolean;
 	runtimePath?: string | null;
+	phase: LocalLlmPhase;
+	/** Server process starting. Prefer `phase`. */
 	starting: boolean;
+	/** Server process alive — NOT "model loaded". Prefer `phase`. */
 	running: boolean;
 	model: string;
 	apiModel: string;
+	/** Context the saved settings ask for (applies on next start). */
 	contextSize: number;
+	/** Context the running server confirmed it allocated. */
+	liveContextSize?: number | null;
+	/** Model path the running server was launched with. */
+	liveModel?: string | null;
+	/** Idle unload minutes the running server was launched with. */
+	liveIdleSleepMinutes?: number | null;
+	/** Prompt-cache bound (MiB) of the running server; this memory can
+	 *  stay in use while the model sleeps. */
+	livePromptCacheMib?: number | null;
+	/** Saved settings differ from the running server's launch settings. */
+	pendingRestart: boolean;
+	/** Coding turns currently keeping the model loaded. */
+	activeTurns: number;
 	gpuLayers: number;
 	reasoningMode: string;
 	endpoint?: string | null;
@@ -2873,6 +2902,26 @@ export async function getLocalLlmStatus(): Promise<LocalLlmStatus> {
 	return await invoke<LocalLlmStatus>("get_local_llm_status");
 }
 
+/** What a local turn waits on before its first output. */
+export type LocalLlmReadingProgress = {
+	stage: "loading" | "restoring" | "reading";
+	/** Prompt tokens read so far (reading stage). */
+	read: number;
+	/** Expected prompt size (the chat's size when its last turn ended). */
+	total: number | null;
+};
+
+/** `null` unless `sessionId` has a local turn waiting for its first output
+ *  (cloud turns always get `null`). Cheap; polled while waiting. */
+export async function getLocalLlmReadingProgress(
+	sessionId: string,
+): Promise<LocalLlmReadingProgress | null> {
+	return await invoke<LocalLlmReadingProgress | null>(
+		"get_local_llm_reading_progress",
+		{ sessionId },
+	);
+}
+
 export async function startLocalLlm(): Promise<LocalLlmStatus> {
 	return await invoke<LocalLlmStatus>("start_local_llm");
 }
@@ -2942,9 +2991,22 @@ export type LocalLlmModelInspection = {
 	name: string | null;
 	contextLength: number;
 	kvBytesPerToken: number;
-	/** Bytes on disk across every shard: the memory the weights need. */
+	/** Bytes the launch loads: every shard plus a vision projector. */
 	modelBytes: number;
 	defaultContextTokens: number;
+	/** Inputs of the memory estimate (same math as the default). */
+	budget: LocalLlmMemoryBudget;
+	/** False when even the smallest context doesn't fit with the system
+	 *  reserve intact — the default is then a floor, not a promise. */
+	fitsMinContext: boolean;
+};
+
+export type LocalLlmMemoryBudget = {
+	totalRamBytes: number;
+	headroomBytes: number;
+	weightBytes: number;
+	runtimeOverheadBytes: number;
+	kvBytesPerToken: number;
 };
 
 export async function inspectLocalLlmModel(
@@ -3075,6 +3137,32 @@ export async function setLocalLlmContextOverride(
 		entryId,
 		contextTokens,
 	});
+}
+
+/** Validate, save and (when Local LLM is on) load a model by path.
+ *  Rejects — saving nothing — when the path isn't a readable `.gguf`. */
+export async function selectLocalLlmModel(
+	path: string,
+): Promise<LocalLlmStatus> {
+	return await invoke<LocalLlmStatus>("select_local_llm_model", { path });
+}
+
+/** Field-level Local LLM settings update. Absent fields stay as saved;
+ *  the model path and context sizes have their own commands. */
+export type LocalLlmSettingsPatch = {
+	enabled?: boolean;
+	autoStart?: boolean;
+	thinking?: boolean;
+	readProjectInstructions?: boolean;
+	idleSleepMinutes?: number;
+	chatStateOnDisk?: boolean;
+};
+
+/** Resolves with the backend's canonical settings (incl. `revision`). */
+export async function updateLocalLlmSettings(
+	patch: LocalLlmSettingsPatch,
+): Promise<unknown> {
+	return await invoke("update_local_llm_settings", { patch });
 }
 
 /** Connection params for the running local LLM `llama-server`. Voice

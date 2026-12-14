@@ -651,10 +651,14 @@ pub(crate) fn update_archived_workspace_state(
     if updated_rows != 1 {
         bail!("Archive state update affected {updated_rows} rows for workspace {workspace_id}");
     }
+    let session_ids = super::sessions::session_ids_in_workspace(&transaction, workspace_id)?;
 
     transaction
         .commit()
-        .context("Failed to commit archive transaction")
+        .context("Failed to commit archive transaction")?;
+    // Archived chats' saved local model state only costs disk now.
+    crate::local_llm::chat_state::forget_sessions(&session_ids);
+    Ok(())
 }
 
 pub(crate) fn update_restored_workspace_state(

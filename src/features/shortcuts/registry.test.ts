@@ -93,7 +93,7 @@ describe("shortcut registry", () => {
 		expect(findShortcutConflict({}, "terminal.close", "Mod+W")).toBeNull();
 		// Pointing a terminal-scoped shortcut at a workspace-composer hotkey is
 		// fine: composer.togglePlanMode and terminal.close do not overlap.
-		// (Mod+L is app-scoped via composer.focus, so it would conflict with
+		// (Mod+L is app-scoped via localLlm.toggle, so it would conflict with
 		// terminal.close — tested separately below.)
 		expect(
 			findShortcutConflict({}, "terminal.close", "Mod+Shift+P"),
@@ -101,7 +101,7 @@ describe("shortcut registry", () => {
 		// App-scoped shortcuts overlap with every scope, so binding a
 		// terminal-scoped shortcut to an app-scoped hotkey IS a conflict.
 		expect(findShortcutConflict({}, "terminal.close", "Mod+L")?.id).toBe(
-			"composer.focus",
+			"localLlm.toggle",
 		);
 		// Two chat-scoped shortcuts pointed at the same hotkey: conflict.
 		expect(
@@ -111,6 +111,19 @@ describe("shortcut registry", () => {
 				"Mod+G",
 			)?.id,
 		).toBe("session.previous");
+	});
+
+	it("ships no two defaults that collide (Local LLM on Mod+L, focus on Mod+Alt+L)", () => {
+		expect(getShortcutConflicts({}).disabledIds.size).toBe(0);
+		expect(getShortcut({}, "localLlm.toggle")).toBe("Mod+L");
+		expect(getShortcut({}, "composer.focus")).toBe("Mod+Alt+L");
+		expect(getShortcut({}, "action.pullLatest")).toBe("Mod+Shift+L");
+	});
+
+	it("flags a saved binding that now collides with a new default", () => {
+		const { disabledIds } = getShortcutConflicts({ "composer.focus": "Mod+L" });
+		expect(disabledIds.has("composer.focus")).toBe(true);
+		expect(disabledIds.has("localLlm.toggle")).toBe(true);
 	});
 
 	it("keeps every shortcut id unique", () => {

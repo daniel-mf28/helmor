@@ -83,7 +83,30 @@ export type LocalLlmSettings = {
 	thinking: boolean;
 	/** Local agent turns in a project read its instruction files. */
 	readProjectInstructions: boolean;
+	/** Unload the model after this many idle minutes (0 = never). The
+	 *  server stays up and reloads it on the next request. */
+	idleSleepMinutes: number;
+	/** Save each local chat's model memory on disk between turns, so a
+	 *  long chat doesn't re-read itself after an unload or restart. */
+	chatStateOnDisk: boolean;
+	/** Bumped by the backend on every save. A copy with a lower revision
+	 *  than the one held is stale and must not replace it. */
+	revision: number;
 };
+
+/** Keep whichever Local LLM copy is newer (ties go to `incoming`). */
+export function newerLocalLlm(
+	current: LocalLlmSettings | undefined,
+	incoming: LocalLlmSettings,
+): LocalLlmSettings {
+	if (current && current.revision > incoming.revision) return current;
+	return incoming;
+}
+
+/** Idle unload choices offered in Settings (minutes; 0 = never). Must
+ *  match `IDLE_SLEEP_CHOICES` in `src-tauri/src/local_llm/settings.rs`. */
+export const LOCAL_LLM_IDLE_SLEEP_CHOICES = [0, 2, 5, 10, 30] as const;
+export const DEFAULT_LOCAL_LLM_IDLE_SLEEP_MINUTES = 5;
 
 /** Per-repo work mode on the start surface. `chat` is a top-level toggle
  *  (`chatModeActive`) because it doesn't belong to any repo. */
@@ -313,6 +336,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 		contextOverrides: {},
 		thinking: false,
 		readProjectInstructions: true,
+		idleSleepMinutes: DEFAULT_LOCAL_LLM_IDLE_SLEEP_MINUTES,
+		chatStateOnDisk: false,
+		revision: 0,
 	},
 	startSurfacePreferences: DEFAULT_START_SURFACE_PREFERENCES,
 	claudeAccounts: [],
@@ -438,7 +464,7 @@ export function getPreloadedSettings(): AppSettings {
 
 // localStorage-backed fields (sync read for flash-free boot) live in
 // `LOCALSTORAGE_KEYS` above. Everything else goes through SQLite.
-const SETTINGS_KEY_MAP: Record<
+export const SETTINGS_KEY_MAP: Record<
 	Exclude<keyof AppSettings, LocalStorageKey>,
 	string
 > = {
@@ -734,44 +760,60 @@ function parseEnabledModelIdsSetting(raw: string | undefined): string[] | null {
 function parseLocalLlmSettings(raw: string | undefined): LocalLlmSettings {
 	if (!raw) return DEFAULT_SETTINGS.localLlm;
 	try {
-		const parsed = JSON.parse(raw) as Partial<LocalLlmSettings>;
-		const overrides: Record<string, number> = {};
-		if (
-			parsed.contextOverrides &&
-			typeof parsed.contextOverrides === "object"
-		) {
-			for (const [key, value] of Object.entries(parsed.contextOverrides)) {
-				if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-					overrides[key] = value;
-				}
-			}
-		}
-		return {
-			enabled:
-				typeof parsed.enabled === "boolean"
-					? parsed.enabled
-					: DEFAULT_SETTINGS.localLlm.enabled,
-			model:
-				typeof parsed.model === "string"
-					? parsed.model
-					: DEFAULT_SETTINGS.localLlm.model,
-			autoStart:
-				typeof parsed.autoStart === "boolean"
-					? parsed.autoStart
-					: DEFAULT_SETTINGS.localLlm.autoStart,
-			contextOverrides: overrides,
-			thinking:
-				typeof parsed.thinking === "boolean"
-					? parsed.thinking
-					: DEFAULT_SETTINGS.localLlm.thinking,
-			readProjectInstructions:
-				typeof parsed.readProjectInstructions === "boolean"
-					? parsed.readProjectInstructions
-					: DEFAULT_SETTINGS.localLlm.readProjectInstructions,
-		};
+		return normalizeLocalLlmSettings(JSON.parse(raw));
 	} catch {
 		return DEFAULT_SETTINGS.localLlm;
 	}
+}
+
+/** Coerce a backend Local LLM settings object (DB row or command reply). */
+export function normalizeLocalLlmSettings(value: unknown): LocalLlmSettings {
+	if (!value || typeof value !== "object") return DEFAULT_SETTINGS.localLlm;
+	const parsed = value as Partial<LocalLlmSettings>;
+	const overrides: Record<string, number> = {};
+	if (parsed.contextOverrides && typeof parsed.contextOverrides === "object") {
+		for (const [key, value] of Object.entries(parsed.contextOverrides)) {
+			if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+				overrides[key] = value;
+			}
+		}
+	}
+	return {
+		enabled:
+			typeof parsed.enabled === "boolean"
+				? parsed.enabled
+				: DEFAULT_SETTINGS.localLlm.enabled,
+		model:
+			typeof parsed.model === "string"
+				? parsed.model
+				: DEFAULT_SETTINGS.localLlm.model,
+		autoStart:
+			typeof parsed.autoStart === "boolean"
+				? parsed.autoStart
+				: DEFAULT_SETTINGS.localLlm.autoStart,
+		contextOverrides: overrides,
+		thinking:
+			typeof parsed.thinking === "boolean"
+				? parsed.thinking
+				: DEFAULT_SETTINGS.localLlm.thinking,
+		readProjectInstructions:
+			typeof parsed.readProjectInstructions === "boolean"
+				? parsed.readProjectInstructions
+				: DEFAULT_SETTINGS.localLlm.readProjectInstructions,
+		idleSleepMinutes: (
+			LOCAL_LLM_IDLE_SLEEP_CHOICES as readonly number[]
+		).includes(parsed.idleSleepMinutes as number)
+			? (parsed.idleSleepMinutes as number)
+			: DEFAULT_SETTINGS.localLlm.idleSleepMinutes,
+		chatStateOnDisk:
+			typeof parsed.chatStateOnDisk === "boolean"
+				? parsed.chatStateOnDisk
+				: DEFAULT_SETTINGS.localLlm.chatStateOnDisk,
+		revision:
+			typeof parsed.revision === "number" && Number.isFinite(parsed.revision)
+				? parsed.revision
+				: 0,
+	};
 }
 
 /** Read an integer setting bounded to [min, max] with a default fallback.
@@ -1004,8 +1046,21 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<void> {
 	}
 
 	const settings: Record<string, string> = {};
+	const writes: Promise<unknown>[] = [];
 	for (const [key, dbKey] of Object.entries(SETTINGS_KEY_MAP)) {
 		const value = patch[key as keyof Omit<AppSettings, LocalStorageKey>];
+		if (key === "localLlm") {
+			// Backend-owned row: the panel saves single fields through
+			// `updateLocalLlmSettings`, model paths through
+			// `selectLocalLlmModel`. A whole-object write here could only
+			// put stale values back, so it's refused.
+			if (value !== undefined) {
+				console.warn(
+					"[helmor] saveSettings ignores localLlm; use updateLocalLlmSettings",
+				);
+			}
+			continue;
+		}
 		if (value !== undefined) {
 			const isJsonKey =
 				key === "shortcuts" ||
@@ -1023,12 +1078,26 @@ export async function saveSettings(patch: Partial<AppSettings>): Promise<void> {
 				value === null ? "" : isJsonKey ? JSON.stringify(value) : String(value);
 		}
 	}
-	if (Object.keys(settings).length === 0) return;
-	try {
-		await invoke("update_app_settings", { settingsMap: settings });
-	} catch {
-		// ignore — non-Tauri env
+	if (Object.keys(settings).length > 0) {
+		writes.push(invoke("update_app_settings", { settingsMap: settings }));
 	}
+	if (writes.length === 0) return;
+	const results = await Promise.allSettled(writes);
+	const failure = results.find(
+		(result): result is PromiseRejectedResult => result.status === "rejected",
+	);
+	if (!failure) return;
+	// Outside the desktop app (tests, plain browser) there is no backend to
+	// save to; inside it, a failed save must not look like success.
+	if (!isTauriRuntime()) return;
+	console.error("[helmor] settings save failed", failure.reason);
+	throw failure.reason instanceof Error
+		? failure.reason
+		: new Error(String(failure.reason));
+}
+
+function isTauriRuntime(): boolean {
+	return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 export type SettingsContextValue = {
@@ -1036,6 +1105,9 @@ export type SettingsContextValue = {
 	/** False while the initial load from SQLite is still in flight. */
 	isLoaded: boolean;
 	updateSettings: (patch: Partial<AppSettings>) => void | Promise<void>;
+	/** Adopt a canonical Local LLM copy returned by the backend (ignored
+	 *  when older than the one held). */
+	acceptLocalLlmSettings?: (localLlm: LocalLlmSettings) => void;
 };
 
 export const SettingsContext = createContext<SettingsContextValue>({

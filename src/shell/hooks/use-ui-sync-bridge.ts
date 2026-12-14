@@ -13,7 +13,8 @@ import { requestSidebarReconcile } from "@/lib/sidebar-mutation-gate";
 type Options = {
 	queryClient: QueryClient;
 	processPendingCliSends: () => Promise<void> | void;
-	reloadSettings: () => Promise<void> | void;
+	/** `key` = changed settings row (`app.local_llm`, …); null = unknown. */
+	reloadSettings: (key?: string | null) => Promise<void> | void;
 	/**
 	 * "Open in Helmor" from the quick panel. Wired in the MAIN window only —
 	 * the event broadcasts to every webview, and the quick panel must not
@@ -227,7 +228,7 @@ function handleUiMutation(
 				event.key.startsWith("app.") ||
 				event.key.startsWith("branch_prefix_")
 			) {
-				void options.reloadSettings();
+				void options.reloadSettings(event.key);
 			}
 			if (
 				event.key === null ||
@@ -382,7 +383,7 @@ export function useUiSyncBridge({
 			if (disposed) return;
 			handleUiMutation(event, queryClient, {
 				processPendingCliSends: () => processPendingCliSendsRef.current(),
-				reloadSettings: () => reloadSettingsRef.current(),
+				reloadSettings: (key) => reloadSettingsRef.current(key),
 				onWorkspaceReveal: (workspaceId, sessionId) =>
 					onWorkspaceRevealRef.current?.(workspaceId, sessionId),
 			});

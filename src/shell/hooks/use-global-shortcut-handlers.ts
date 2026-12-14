@@ -10,6 +10,7 @@ import type { AppSettings } from "@/lib/settings";
 import { isQuickPanelWindow } from "@/lib/window-role";
 import { publishShellEvent } from "@/shell/event-bus";
 import { clampZoom, ZOOM_STEP } from "@/shell/use-zoom";
+import { useToggleLocalLlm } from "./use-toggle-local-llm";
 
 /**
  * Assembles the full `ShortcutHandler[]` table AppShell feeds to
@@ -84,6 +85,7 @@ export function useGlobalShortcutHandlers({
 	workspaceRootPath: string | null;
 	workspaceViewMode: string;
 }): void {
+	const handleToggleLocalLlm = useToggleLocalLlm();
 	const globalShortcutHandlers = useMemo<ShortcutHandler[]>(
 		() => [
 			{
@@ -238,6 +240,10 @@ export function useGlobalShortcutHandlers({
 					workspaceViewMode === "conversation" || workspaceViewMode === "start",
 			},
 			{
+				id: "localLlm.toggle" as const,
+				callback: () => void handleToggleLocalLlm(),
+			},
+			{
 				id: "composer.toggleTerminalMode" as const,
 				callback: () => publishShellEvent({ type: "toggle-terminal-mode" }),
 				// Composer is the final gate; this just limits to surfaces with one.
@@ -294,6 +300,7 @@ export function useGlobalShortcutHandlers({
 			handleEnterEditorEditMode,
 			handlePullLatest,
 			handleReopenClosedSession,
+			handleToggleLocalLlm,
 			handleToggleMiniMode,
 			handleToggleTheme,
 			handleToggleZenMode,

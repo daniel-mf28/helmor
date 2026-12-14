@@ -130,7 +130,9 @@ pub struct SendMessageResult {
     pub persisted: bool,
 }
 
-const FALLBACK_DEFAULT_MODEL_ID: &str = "gpt-5.6-sol";
+// GPT-6.2 Sol: successor of the previous fallback (GPT-5.6 Sol), now retired
+// from the picker. A stored app default always wins over this.
+const FALLBACK_DEFAULT_MODEL_ID: &str = "gpt-6.2-sol";
 
 fn load_app_default_model() -> Option<crate::agents::model_ref::StoredModel> {
     crate::settings::load_setting_value("app.default_model_id")
@@ -834,7 +836,7 @@ mod tests {
 
         let resolved = crate::agents::resolve_model(&selection.model_id, None);
         assert_eq!(resolved.provider, "codex");
-        assert_eq!(resolved.cli_model, "gpt-5.6-sol");
+        assert_eq!(resolved.cli_model, "gpt-6.2-sol");
     }
 
     #[test]

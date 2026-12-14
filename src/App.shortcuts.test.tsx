@@ -707,7 +707,7 @@ describe("App global navigation shortcuts", () => {
 		expect(await screen.findByText("New worktree")).toBeInTheDocument();
 	});
 
-	it("focuses the start composer on Command+L", async () => {
+	it("focuses the start composer on Command+Option+L", async () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		await renderAppReady();
 
@@ -717,9 +717,10 @@ describe("App global navigation shortcuts", () => {
 		expect(input).not.toHaveFocus();
 
 		fireEvent.keyDown(window, {
-			key: "l",
+			key: "¬",
 			code: "KeyL",
 			metaKey: true,
+			altKey: true,
 		});
 
 		await waitFor(() => {
