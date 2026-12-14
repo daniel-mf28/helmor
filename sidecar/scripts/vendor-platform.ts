@@ -96,6 +96,13 @@ export const CODEX_SHA256: Readonly<
 		arm64: "93cc218b25b71c8da3edb50a013fbd22acf8f39058fb64083fefff638a084976",
 		x64: "819db6dbb57a56cc21383a30331fc4115696e02f4c47ba7f686a285a2173fadd",
 	},
+	// 0.177.4 (npm `latest`) is the pinned floor for `gpt-6.2-sol`,
+	// `gpt-6.3-astra` and `gpt-6.1-terra`: 0.155.1's catalog lists none of
+	// them, 0.177.4's `codex debug models` lists all three.
+	"0.177.4": {
+		arm64: "38ebfe0d774a57c9daa20db059291349f08ed8ef703497140551bd125da59131",
+		x64: "611796f783b8c66ed467ad425b8afc4829b2fdd41be8f9e08d2f5ba1ca7c707a",
+	},
 };
 
 export const CLAUDE_CODE_SHA256: Readonly<
@@ -180,6 +187,13 @@ export const CLAUDE_CODE_SHA256: Readonly<
 	"2.1.284": {
 		arm64: "a08ca0629e314e744d0779fb2968a5c3adcf8c889b0a9ad9fe2b5d6dd76f46a4",
 		x64: "a4caf5e442a59251f51203639f54c2f1e2121b185731110609d07dde16f3bfa2",
+	},
+	// 2.1.346 (npm `latest`) is the pinned floor for `claude-fable-5-2[1m]`
+	// and for `haiku` resolving to Haiku 5.5 with effort levels (2.1.284
+	// lists neither).
+	"2.1.346": {
+		arm64: "022e14d9e7f2030a5acc16079d325dbe34c320014bc54a6b219f5a3e2d9da3b1",
+		x64: "fb60409d228f225ae86486bcad4c42820203281d6b8c5b347ff7669ac1f25825",
 	},
 };
 

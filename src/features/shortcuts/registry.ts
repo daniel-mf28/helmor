@@ -291,10 +291,21 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
 		id: "composer.focus",
 		title: "focusChatInput",
 		group: "miscComposer",
-		defaultHotkey: "Mod+L",
+		// Was Mod+L, which now toggles Local LLM. A saved custom binding
+		// that collides with a default is flagged by `getShortcutConflicts`
+		// (both disabled, shown in Settings) rather than silently shadowed.
+		defaultHotkey: "Mod+Alt+L",
 		// App-scoped so the user can pop focus back to the composer from
 		// anywhere — including the terminal — making composer ↔ terminal
-		// (Mod+L vs Mod+Shift+J) a clean two-way switch.
+		// (Mod+Alt+L vs Mod+Shift+J) a clean two-way switch.
+		scopes: ["app"],
+		editable: true,
+	},
+	{
+		id: "localLlm.toggle",
+		title: "toggleLocalLlm",
+		group: "system",
+		defaultHotkey: "Mod+L",
 		scopes: ["app"],
 		editable: true,
 	},

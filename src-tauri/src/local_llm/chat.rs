@@ -13,15 +13,17 @@ use super::{manager::Manager, text::truncate_for_log, API_MODEL, CHAT_MAX_TOKENS
 impl Manager {
     /// Single-shot blocking chat call. Returns the assistant message
     /// content as a trimmed string.
-    pub(crate) fn chat(
+    /// Sent to the server instance the caller was admitted on (see
+    /// `Manager::admit_background`), never "whatever is live now".
+    pub(super) fn chat(
         &self,
+        admission: &super::manager::BackgroundAdmission,
         system_prompt: &str,
         user_prompt: &str,
         timeout: Duration,
     ) -> Result<String> {
-        let (endpoint, token) = self
-            .current_endpoint_and_token()
-            .context("Local LLM server is not running")?;
+        let endpoint = &admission.endpoint;
+        let token = &admission.token;
 
         let client = reqwest::blocking::Client::builder()
             .timeout(timeout)

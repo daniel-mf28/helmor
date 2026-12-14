@@ -171,50 +171,113 @@ describe("useEnsureDefaultModel", () => {
 		});
 	});
 
-	it("pins the repaired default to GPT-5.6 Sol", () => {
-		const { updateSettings } = renderUseEnsureDefaultModel({
-			defaultModelId: null,
-			sections: [
+	const REFRESHED_SECTIONS = [
+		{
+			id: "claude" as const,
+			label: "Claude Code",
+			status: "ready" as const,
+			options: [
 				{
-					id: "claude",
-					label: "Claude Code",
-					status: "ready",
-					options: [
-						{
-							id: "claude-fable-5[1m]",
-							provider: "claude",
-							label: "Fable 5 1M",
-							cliModel: "claude-fable-5[1m]",
-						},
-						{
-							id: "claude-opus-4-8[1m]",
-							provider: "claude",
-							label: "Opus 4.8 1M",
-							cliModel: "claude-opus-4-8[1m]",
-						},
-					],
+					id: "claude-fable-5-2[1m]",
+					provider: "claude" as const,
+					label: "Fable 5.2 1M",
+					cliModel: "claude-fable-5-2[1m]",
 				},
 				{
-					id: "codex",
-					label: "Codex",
-					status: "ready",
-					options: [
-						{
-							id: "gpt-5.6-sol",
-							provider: "codex",
-							label: "GPT-5.6 Sol",
-							cliModel: "gpt-5.6-sol",
-						},
-					],
+					id: "claude-opus-5-5[1m]",
+					provider: "claude" as const,
+					label: "Opus 5.5 1M",
+					cliModel: "claude-opus-5-5[1m]",
 				},
 			],
+		},
+		{
+			id: "codex" as const,
+			label: "Codex",
+			status: "ready" as const,
+			options: [
+				{
+					id: "gpt-6.3-astra",
+					provider: "codex" as const,
+					label: "GPT-6.3 Astra",
+					cliModel: "gpt-6.3-astra",
+				},
+				{
+					id: "gpt-6.2-sol",
+					provider: "codex" as const,
+					label: "GPT-6.2 Sol",
+					cliModel: "gpt-6.2-sol",
+				},
+			],
+		},
+	];
+
+	it("pins a fresh default to GPT-6.2 Sol", () => {
+		const { updateSettings } = renderUseEnsureDefaultModel({
+			defaultModelId: null,
+			sections: REFRESHED_SECTIONS,
 		});
 
 		expect(updateSettings).toHaveBeenCalledWith(
 			expect.objectContaining({
-				defaultModel: { provider: "codex", modelId: "gpt-5.6-sol" },
+				defaultModel: { provider: "codex", modelId: "gpt-6.2-sol" },
 			}),
 		);
+	});
+
+	it("moves a default on a retired model to its same-family successor", () => {
+		const { updateSettings } = renderUseEnsureDefaultModel({
+			defaultModelId: "gpt-6-astra",
+			sections: REFRESHED_SECTIONS,
+		});
+
+		expect(updateSettings).toHaveBeenCalledWith(
+			expect.objectContaining({
+				defaultModel: { provider: "codex", modelId: "gpt-6.3-astra" },
+			}),
+		);
+	});
+
+	it("moves retired review/pr picks to their successors", () => {
+		const { updateSettings } = renderUseEnsureDefaultModel({
+			defaultModelId: "claude-opus-5-5[1m]",
+			sections: REFRESHED_SECTIONS,
+			settingsOverrides: {
+				reviewModel: { provider: "claude", modelId: "claude-fable-5[1m]" },
+				prModel: { provider: "claude", modelId: "claude-opus-5[1m]" },
+			},
+		});
+
+		expect(updateSettings).toHaveBeenCalledWith({
+			reviewModel: { provider: "claude", modelId: "claude-fable-5-2[1m]" },
+			prModel: { provider: "claude", modelId: "claude-opus-5-5[1m]" },
+		});
+	});
+
+	it("falls back normally when the successor itself is not enabled", () => {
+		const { updateSettings } = renderUseEnsureDefaultModel({
+			defaultModelId: "gpt-5.6-terra",
+			sections: REFRESHED_SECTIONS,
+		});
+
+		expect(updateSettings).toHaveBeenCalledWith(
+			expect.objectContaining({
+				defaultModel: { provider: "codex", modelId: "gpt-6.2-sol" },
+			}),
+		);
+	});
+
+	it("leaves a still-listed default and overrides untouched", () => {
+		const { updateSettings } = renderUseEnsureDefaultModel({
+			defaultModelId: "claude-opus-5-5[1m]",
+			sections: REFRESHED_SECTIONS,
+			settingsOverrides: {
+				reviewModel: { provider: "codex", modelId: "gpt-6.3-astra" },
+				prModel: { provider: "claude", modelId: "claude-fable-5-2[1m]" },
+			},
+		});
+
+		expect(updateSettings).not.toHaveBeenCalled();
 	});
 
 	it("preserves an invalid saved model while any provider is still in error", () => {

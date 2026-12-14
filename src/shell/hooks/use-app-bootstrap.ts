@@ -8,7 +8,10 @@ import {
 	type AppSettings,
 	DEFAULT_SETTINGS,
 	getPreloadedSettings,
+	type LocalLlmSettings,
 	loadSettings,
+	newerLocalLlm,
+	SETTINGS_KEY_MAP,
 	saveSettings,
 } from "@/lib/settings";
 import { isQuickPanelWindow } from "@/lib/window-role";
@@ -30,6 +33,7 @@ export interface AppBootstrap {
 		settings: AppSettings;
 		isLoaded: boolean;
 		updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+		acceptLocalLlmSettings: (localLlm: LocalLlmSettings) => void;
 	};
 	splashVisible: boolean;
 	splashMounted: boolean;
@@ -67,6 +71,16 @@ export function useAppBootstrap(): AppBootstrap {
 					return next;
 				});
 				return saveSettings(patch);
+			},
+			acceptLocalLlmSettings: (localLlm: LocalLlmSettings) => {
+				setAppSettings((previous) =>
+					previous
+						? {
+								...previous,
+								localLlm: newerLocalLlm(previous.localLlm, localLlm),
+							}
+						: previous,
+				);
 			},
 		}),
 		[appSettings, preloadSettings],
@@ -139,8 +153,22 @@ export function useAppBootstrap(): AppBootstrap {
 		});
 	}, [appSettings?.onboardingCompleted]);
 
-	useShellEvent("reload-settings", () => {
-		void loadSettings().then(setAppSettings);
+	useShellEvent("reload-settings", (event) => {
+		void loadSettings().then((fresh) => {
+			setAppSettings((previous) => {
+				if (!previous) return fresh;
+				// Local LLM copies carry a revision: a reload that read the
+				// row before a newer save (or arrives out of order) is
+				// ignored instead of bringing old values back.
+				const localLlm = newerLocalLlm(previous.localLlm, fresh.localLlm);
+				// A backend write to that one row only replaces it, so an
+				// unrelated setting whose save is in flight isn't reverted.
+				if (event.key === SETTINGS_KEY_MAP.localLlm) {
+					return { ...previous, localLlm };
+				}
+				return { ...fresh, localLlm };
+			});
+		});
 	});
 
 	return {

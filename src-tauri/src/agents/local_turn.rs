@@ -57,6 +57,16 @@ impl Drop for PendingStart {
     }
 }
 
+/// A local turn of this session is still being reserved (model loading,
+/// waking, or its saved chat being restored).
+pub fn is_local_start_pending(session_id: &str) -> bool {
+    PENDING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(session_id)
+        .is_some_and(|flag| !flag.load(Ordering::SeqCst))
+}
+
 /// Cancel a local start still waiting on the model. Returns whether one was
 /// pending for this session.
 pub fn cancel_pending_local_start(session_id: &str) -> bool {
@@ -158,17 +168,20 @@ fn ancestor_instruction_files(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// Start (or reuse) the local model and wait until it can take a turn.
+/// Reserve (start or reuse) the local model and wait until it can take
+/// a turn. The returned reservation must be held for the whole stream.
 pub async fn ensure_local_for_turn(
     app: &AppHandle,
     helmor_session_id: Option<&str>,
-) -> Result<crate::local_llm::AgentEndpoint> {
+    requested_model: Option<String>,
+) -> Result<crate::local_llm::AgentReservation> {
     let pending = PendingStart::register(helmor_session_id);
     let cancel = Arc::clone(&pending.cancel);
     let app = app.clone();
+    let session = helmor_session_id.map(str::to_string);
     let result = tauri::async_runtime::spawn_blocking(move || {
         app.state::<crate::local_llm::Manager>()
-            .ensure_agent_endpoint(&cancel)
+            .reserve_for_session_turn(&cancel, requested_model.as_deref(), session.as_deref())
     })
     .await
     .map_err(|e| anyhow::anyhow!("Local model start task failed: {e}"))?;
@@ -198,6 +211,16 @@ mod tests {
         assert!(pending.cancel.load(Ordering::SeqCst));
         drop(pending);
         assert!(!cancel_pending_local_start("sess-local-cancel"));
+    }
+
+    #[test]
+    fn pending_start_is_visible_until_done_or_cancelled() {
+        assert!(!is_local_start_pending("sess-local-visible"));
+        let pending = PendingStart::register(Some("sess-local-visible"));
+        assert!(is_local_start_pending("sess-local-visible"));
+        cancel_pending_local_start("sess-local-visible");
+        assert!(!is_local_start_pending("sess-local-visible"));
+        drop(pending);
     }
 
     #[test]

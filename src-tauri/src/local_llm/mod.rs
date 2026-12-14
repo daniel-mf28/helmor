@@ -5,12 +5,15 @@
 //! code-review hints, …) layer on top.
 
 pub mod asset_provider;
+mod budget;
 pub mod catalog;
 mod chat;
+pub mod chat_state;
 mod context;
 pub mod discover;
 pub mod gguf;
 pub mod hardware;
+mod launch;
 mod manager;
 mod ready;
 mod server;
@@ -20,14 +23,22 @@ mod thinking;
 mod title;
 
 pub use asset_provider::CatalogAssetProvider;
+pub use budget::MemoryBudget;
 pub use catalog::CatalogEntry;
 pub use context::{
-    compute_default_context_for_meta, custom_override_key, set_context_override, MIN_CONTEXT_TOKENS,
+    budget_for, custom_override_key, default_context_for_path, set_context_override,
+    MIN_CONTEXT_TOKENS,
 };
 pub use hardware::HardwareSnapshot;
-pub use manager::{sweep_orphan_server, AgentEndpoint, Manager};
+pub use manager::{
+    sweep_orphan_server, AgentEndpoint, AgentReservation, Manager, ReadingProgress, ReadingStage,
+    TurnLease,
+};
 pub use ready::StartCancelled;
-pub use settings::{load_settings, set_active_model_path, Endpoint, Settings, Status};
+pub use settings::{
+    load_settings, set_active_model_path, update_settings, Endpoint, Phase, Settings,
+    SettingsPatch, Status, IDLE_SLEEP_CHOICES,
+};
 pub use text::truncate_middle;
 
 const SETTINGS_KEY: &str = "app.local_llm";

@@ -5,13 +5,42 @@ import type {
 } from "@/lib/api";
 import { isLocalModelId, LOCAL_MODEL_ID } from "@/lib/workspace-helpers";
 
+// Effort / fast-mode capabilities as reported by the bundled CLIs
+// (claude-code 2.1.346 `supportedModels()`, codex 0.177.4 `debug models`).
+const FULL_EFFORT = ["low", "medium", "high", "xhigh", "max"];
+const ULTRA_EFFORT = [...FULL_EFFORT, "ultra"];
+
+/**
+ * Models no longer advertised in the picker but still resolvable by the CLI.
+ * A session already pinned to one keeps it (with correct capabilities) in its
+ * own composer picker, so existing chats never get silently migrated. The
+ * retired → successor mapping lives in `RETIRED_MODEL_SUCCESSORS`
+ * (`@/lib/provider-config`).
+ */
 const HIDDEN_MODELS: Record<string, AgentModelOption> = {
+	"claude-fable-5[1m]": {
+		id: "claude-fable-5[1m]",
+		provider: "claude",
+		label: "Fable 5 1M",
+		cliModel: "claude-fable-5[1m]",
+		effortLevels: FULL_EFFORT,
+		supportsContextUsage: true,
+	},
+	"claude-opus-5[1m]": {
+		id: "claude-opus-5[1m]",
+		provider: "claude",
+		label: "Opus 5 1M",
+		cliModel: "claude-opus-5[1m]",
+		effortLevels: FULL_EFFORT,
+		supportsFastMode: true,
+		supportsContextUsage: true,
+	},
 	"claude-opus-4-8[1m]": {
 		id: "claude-opus-4-8[1m]",
 		provider: "claude",
 		label: "Opus 4.8 1M",
 		cliModel: "claude-opus-4-8[1m]",
-		effortLevels: ["low", "medium", "high", "xhigh", "max"],
+		effortLevels: FULL_EFFORT,
 		supportsFastMode: true,
 		supportsContextUsage: true,
 	},
@@ -20,7 +49,7 @@ const HIDDEN_MODELS: Record<string, AgentModelOption> = {
 		provider: "claude",
 		label: "Opus 4.7 1M",
 		cliModel: "claude-opus-4-7[1m]",
-		effortLevels: ["low", "medium", "high", "xhigh", "max"],
+		effortLevels: FULL_EFFORT,
 		supportsContextUsage: true,
 	},
 	"claude-opus-4-6[1m]": {
@@ -29,6 +58,50 @@ const HIDDEN_MODELS: Record<string, AgentModelOption> = {
 		label: "Opus 4.6 1M",
 		cliModel: "claude-opus-4-6[1m]",
 		effortLevels: ["low", "medium", "high", "max"],
+		supportsContextUsage: true,
+	},
+	"gpt-6-sol": {
+		id: "gpt-6-sol",
+		provider: "codex",
+		label: "GPT-6 Sol",
+		cliModel: "gpt-6-sol",
+		effortLevels: ULTRA_EFFORT,
+		supportsFastMode: true,
+		supportsContextUsage: true,
+	},
+	"gpt-6-astra": {
+		id: "gpt-6-astra",
+		provider: "codex",
+		label: "GPT-6 Astra",
+		cliModel: "gpt-6-astra",
+		effortLevels: ULTRA_EFFORT,
+		supportsFastMode: true,
+		supportsContextUsage: true,
+	},
+	"gpt-5.6-sol": {
+		id: "gpt-5.6-sol",
+		provider: "codex",
+		label: "GPT-5.6 Sol",
+		cliModel: "gpt-5.6-sol",
+		effortLevels: ULTRA_EFFORT,
+		supportsFastMode: true,
+		supportsContextUsage: true,
+	},
+	"gpt-5.6-terra": {
+		id: "gpt-5.6-terra",
+		provider: "codex",
+		label: "GPT-5.6 Terra",
+		cliModel: "gpt-5.6-terra",
+		effortLevels: ULTRA_EFFORT,
+		supportsFastMode: true,
+		supportsContextUsage: true,
+	},
+	"gpt-5.6-luna": {
+		id: "gpt-5.6-luna",
+		provider: "codex",
+		label: "GPT-5.6 Luna",
+		cliModel: "gpt-5.6-luna",
+		effortLevels: FULL_EFFORT,
 		supportsFastMode: true,
 		supportsContextUsage: true,
 	},

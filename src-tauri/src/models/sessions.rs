@@ -892,7 +892,10 @@ pub fn hide_session(session_id: &str) -> Result<()> {
 
     transaction
         .commit()
-        .context("Failed to commit hide-session")
+        .context("Failed to commit hide-session")?;
+    // A closed chat's saved local model state only costs disk now.
+    crate::local_llm::chat_state::forget_sessions(&[session_id]);
+    Ok(())
 }
 
 pub fn unhide_session(session_id: &str) -> Result<()> {
@@ -966,7 +969,23 @@ pub fn delete_session(session_id: &str) -> Result<()> {
     transaction
         .commit()
         .context("Failed to commit session deletion")?;
+    crate::local_llm::chat_state::forget_sessions(&[session_id]);
     Ok(())
+}
+
+/// Ids of every session in a workspace (for cleanup before/after it goes).
+pub(crate) fn session_ids_in_workspace(
+    connection: &Connection,
+    workspace_id: &str,
+) -> Result<Vec<String>> {
+    let mut statement = connection
+        .prepare("SELECT id FROM sessions WHERE workspace_id = ?1")
+        .context("Failed to prepare workspace session ids query")?;
+    let ids = statement
+        .query_map([workspace_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("Failed to read workspace session ids")?;
+    Ok(ids)
 }
 
 pub fn list_hidden_sessions(workspace_id: &str) -> Result<Vec<WorkspaceSessionSummary>> {

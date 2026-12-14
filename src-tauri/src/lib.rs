@@ -288,6 +288,9 @@ pub fn run() {
             if let Err(error) = std::thread::Builder::new()
                 .name("local-llm-autostart".into())
                 .spawn(move || {
+                    // Saved chat state of closed / archived / deleted
+                    // chats (or all of it when the setting is off).
+                    local_llm::chat_state::sweep_on_startup();
                     let settings = local_llm::load_settings();
                     if !settings.enabled || !settings.auto_start {
                         return;
@@ -399,11 +402,14 @@ pub fn run() {
             commands::local_llm_commands::start_local_llm_download,
             commands::local_llm_commands::pause_local_llm_download,
             commands::local_llm_commands::cancel_local_llm_download,
-            commands::local_llm_commands::activate_local_llm_model,
-            commands::local_llm_commands::set_local_llm_context_override,
-            commands::local_llm_commands::start_local_llm,
-            commands::local_llm_commands::stop_local_llm,
+            commands::local_llm_lifecycle_commands::activate_local_llm_model,
+            commands::local_llm_lifecycle_commands::set_local_llm_context_override,
+            commands::local_llm_lifecycle_commands::select_local_llm_model,
+            commands::local_llm_lifecycle_commands::update_local_llm_settings,
+            commands::local_llm_lifecycle_commands::start_local_llm,
+            commands::local_llm_lifecycle_commands::stop_local_llm,
             commands::local_llm_commands::get_local_llm_endpoint,
+            commands::local_llm_commands::get_local_llm_reading_progress,
             commands::system_commands::get_cli_status,
             commands::system_commands::get_data_info,
             commands::system_commands::get_agent_login_status,

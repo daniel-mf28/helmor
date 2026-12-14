@@ -69,6 +69,9 @@ pub(super) fn stream_via_sidecar(
     request: &AgentSendRequest,
     working_directory: &Path,
     local: Option<LocalTurn<'_>>,
+    // Reservation of the local server this turn runs on. Held until the
+    // event loop ends; dropped (released) on every early return.
+    local_lease: Option<crate::local_llm::TurnLease>,
 ) -> CmdResult<()> {
     let request_id = stream_id.to_string();
 
@@ -281,8 +284,8 @@ pub(super) fn stream_via_sidecar(
     let pasted_texts_copy = request.pasted_texts.clone().unwrap_or_default();
     let sidecar_session_id_copy = sidecar_session_id.clone();
     let rid = request_id.clone();
-
     tauri::async_runtime::spawn_blocking(move || {
+        let _local_lease = local_lease;
         let stream_started_at = Instant::now();
         tracing::info!(
             rid = %rid,

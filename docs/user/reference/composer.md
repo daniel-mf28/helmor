@@ -43,4 +43,4 @@ questions.
 
 ## Focus
 
-**⌘L** focuses the composer from anywhere in the app.
+**⌘⌥L** focuses the composer from anywhere in the app.

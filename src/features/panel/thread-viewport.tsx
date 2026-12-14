@@ -33,6 +33,10 @@ import {
 	resetAnchoredToggle,
 	UserMessageExpansionProvider,
 } from "./message-components";
+import {
+	isAwaitingFirstOutput,
+	LocalReadingStatus,
+} from "./thread-viewport/local-reading-status";
 import { useEscapeBottomLock } from "./thread-viewport/use-escape-bottom-lock";
 import { useStreamingIndicatorSync } from "./thread-viewport/use-streaming-indicator-sync";
 
@@ -560,7 +564,11 @@ function ConversationViewport({
 									</ConversationRowShell>
 								))}
 						{showStreamingFooter ? (
-							<StreamingFooter startTime={sendingStartTime} />
+							<StreamingFooter
+								startTime={sendingStartTime}
+								sessionId={sessionId}
+								awaitingFirstOutput={isAwaitingFirstOutput(data)}
+							/>
 						) : null}
 						<ConversationBottomSpacer />
 					</div>
@@ -645,6 +653,10 @@ function ProgressiveConversationViewport({
 	streamingIndicatorStartTime?: number;
 }) {
 	const { f } = useI18n();
+	const awaitingFirstOutput = useMemo(
+		() => isAwaitingFirstOutput(data),
+		[data],
+	);
 	const [committedScrollState, setCommittedScrollState] = useState({
 		scrollTop: 0,
 		viewportHeight: 0,
@@ -1207,7 +1219,11 @@ function ProgressiveConversationViewport({
 									// synced value.
 								}}
 							>
-								<StreamingFooter startTime={row.startTime} />
+								<StreamingFooter
+									startTime={row.startTime}
+									sessionId={sessionId}
+									awaitingFirstOutput={awaitingFirstOutput}
+								/>
 							</div>
 						);
 					}
@@ -1406,7 +1422,16 @@ function ConversationBottomSpacer() {
 	);
 }
 
-function StreamingFooter({ startTime }: { startTime: number }) {
+function StreamingFooter({
+	startTime,
+	sessionId,
+	awaitingFirstOutput,
+}: {
+	startTime: number;
+	sessionId: string;
+	/** No reply content yet: show what a local model is doing meanwhile. */
+	awaitingFirstOutput: boolean;
+}) {
 	// Derive elapsed from a ticking clock so a startTime change (e.g. workspace
 	// switch) reflects immediately instead of waiting for the next tick.
 	const [now, setNow] = useState(() => Date.now());
@@ -1428,10 +1453,11 @@ function StreamingFooter({ startTime }: { startTime: number }) {
 	return (
 		<div
 			data-testid="streaming-footer"
-			className="flex items-center gap-1.5 px-5 py-3 text-small tabular-nums text-muted-foreground"
+			className="flex min-w-0 items-center gap-1.5 px-5 py-3 text-small tabular-nums text-muted-foreground"
 		>
-			<HelmorLogoAnimated size={14} className="opacity-80" />
-			{display}
+			<HelmorLogoAnimated size={14} className="shrink-0 opacity-80" />
+			<span className="shrink-0">{display}</span>
+			<LocalReadingStatus sessionId={sessionId} active={awaitingFirstOutput} />
 		</div>
 	);
 }
