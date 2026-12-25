@@ -8,10 +8,11 @@ export const EMPTY_SESSION_RUN_STATES: ReadonlyMap<string, SessionRunState> =
 export const EMPTY_STRING_LIST: readonly string[] = [];
 export const EMPTY_ACTIVE_STREAMS: readonly ActiveStreamSummary[] = [];
 
-// Splash boot timing — keeps the splash up for `MIN_DURATION_MS` even if
-// settings load instantly, then fades out over `FADE_MS` before unmounting.
-export const SPLASH_MIN_DURATION_MS = 1000;
-export const SPLASH_FADE_MS = 400;
+// Splash boot timing. The splash covers only real boot work (settings + draft
+// hydration); there is no artificial minimum hold, so a fast boot shows the
+// app immediately. It then fades out over `FADE_MS` before unmounting.
+export const SPLASH_MIN_DURATION_MS = 0;
+export const SPLASH_FADE_MS = 150;
 export const SPLASH_POST_ONBOARDING_DELAY_MS = 1000;
 
 // `processPendingCliSends` queues the prompt one tick after selecting the
