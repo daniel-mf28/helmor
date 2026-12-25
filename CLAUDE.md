@@ -44,6 +44,40 @@ bun run test:watch           # vitest watch (frontend only)
 
 Single test file: `bun x vitest run src/App.test.tsx` | `cd sidecar && bun test src/foo.test.ts` | `cd src-tauri && cargo test --test pipeline_scenarios -- <name>`
 
+## 🖥️ Compute etiquette (shared machine — read before building or testing)
+
+This repo is developed on one 32 GB / 10-core Mac where **several agents run at
+once in separate worktrees**, and the disk is usually nearly full. Past sessions
+were repeatedly slowed down (load average 30–48 on 10 cores, flaky test timeouts,
+4–5 disk clean-up sessions in 10 days) by agents piling heavy work on top of each
+other. Follow these rules:
+
+1. **Iterate with the smallest test that covers your change.** Run the single
+   test file (see "Single test file" above), or `cargo nextest run <filter>`.
+   Run the full `bun run test` **once**, at the end, before opening the PR — not
+   after every edit.
+2. **Never re-create CI parallelism locally.** Do not shard Vitest, loop shards
+   in parallel, or start several suites in the background at once. CI shards
+   because it has many machines; locally every shard fights for the same cores.
+3. **Prefer `cargo check` / `cargo clippy` over `cargo build`.** Only build when
+   you need a runnable binary. **Do not `cargo build --release`** (or release
+   benchmarks/examples) unless the user asked for a release-mode measurement —
+   it recompiles every dependency at full optimization and the output is
+   several GB.
+4. **Check before starting heavy work.** If `pgrep -fl "rustc|vitest|cargo"`
+   shows other worktrees mid-build/test, prefer a narrower command, or run yours
+   in the background and do something else meanwhile.
+5. **Run long jobs in the background and report back**, instead of a
+   foreground call that sits for 10 minutes and gets interrupted (an
+   interrupted build is wasted and gets re-run).
+6. **Clean up what you create.** Scratch builds, benchmark output, extra
+   `target/` dirs, downloaded models and fixtures go under `.agent-contexts/`
+   and are deleted when no longer needed. Never leave a second multi-GB build
+   directory behind.
+7. **Treat flaky timeouts under load as a load problem first.** If `waitFor`
+   tests time out while other agents are building, re-run just that file when
+   the machine is quieter before "fixing" the test.
+
 ## Architecture
 
 ### Three-process model
