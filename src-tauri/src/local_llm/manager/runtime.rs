@@ -228,6 +228,9 @@ impl Drop for TurnLease {
                 sessions.remove(i);
             }
         }
+        // `fetch_update` is deprecated (renamed `try_update`) on newer stable
+        // Rust, which CI uses; `try_update` doesn't exist on older toolchains.
+        #[allow(deprecated)]
         let _ = self
             .runtime
             .leases

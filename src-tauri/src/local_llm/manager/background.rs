@@ -41,6 +41,9 @@ pub(in super::super) struct BackgroundAdmission {
 
 impl Drop for BackgroundAdmission {
     fn drop(&mut self) {
+        // `fetch_update` is deprecated (renamed `try_update`) on newer stable
+        // Rust, which CI uses; `try_update` doesn't exist on older toolchains.
+        #[allow(deprecated)]
         let _ = self
             .runtime
             .background
