@@ -2109,11 +2109,12 @@ export type ForgeActionStatus = {
 
 export async function refreshWorkspaceChangeRequest(
 	workspaceId: string,
+	options?: { forceRefresh?: boolean },
 ): Promise<ChangeRequestInfo | null> {
 	try {
 		const result = await invoke<ChangeRequestInfo | null>(
 			"refresh_workspace_change_request",
-			{ workspaceId },
+			{ workspaceId, forceRefresh: options?.forceRefresh ?? false },
 		);
 		return result ?? null;
 	} catch (error) {

@@ -15,6 +15,9 @@ use std::{
 
 use crate::error::{AnyhowCodedExt, ErrorCode};
 
+use super::remote_branch_cache;
+pub use super::remote_branch_cache::RemoteBranchProbe;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitActionStatus {
@@ -1169,6 +1172,15 @@ fn resolve_push_status(
 }
 
 pub fn push_current_branch(workspace_dir: &Path, remote: &str) -> Result<PushBranchResult> {
+    let result = push_current_branch_uncached(workspace_dir, remote);
+    // Even a failed push may have partially landed (e.g. timed out after the
+    // remote accepted it), so always drop the cached "is it published?"
+    // answer — the next forge poll must see the push immediately.
+    remote_branch_cache::invalidate_workspace(workspace_dir);
+    result
+}
+
+fn push_current_branch_uncached(workspace_dir: &Path, remote: &str) -> Result<PushBranchResult> {
     let branch = current_branch_name(workspace_dir)?;
     let workspace_dir = workspace_dir.display().to_string();
     let upstream = current_upstream_ref(Path::new(&workspace_dir));
@@ -1348,27 +1360,68 @@ pub fn verify_remote_ref_exists(workspace_dir: &Path, remote: &str, branch: &str
     }
 }
 
-/// Returns `true` when `<remote>` actually has a branch named `<branch>`.
-/// Network call (bounded by `GIT_NETWORK_TIMEOUT`). Used as a fallback when
-/// the local worktree has no remote-tracking ref but the branch may still be
-/// published — e.g. a push that never updated the local ref, or a pruned ref.
-pub fn remote_branch_exists(workspace_dir: &Path, remote: &str, branch: &str) -> bool {
+/// Upper bound on the `ls-remote` that backs [`remote_branch_exists`]. A
+/// healthy round trip to GitHub is ~1 s; anything past this is a dead or
+/// badly degraded network, and the poller would rather back off (see
+/// `remote_branch_cache`) than park a blocking-pool thread for the full
+/// `GIT_NETWORK_TIMEOUT`.
+pub const REMOTE_BRANCH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Ask `<remote>` whether it carries `refs/heads/<branch>`. Network call,
+/// uncached, bounded by `timeout`. Distinguishes "definitely absent" from
+/// "couldn't tell" so callers can cache the former and back off on the latter.
+pub fn probe_remote_branch(
+    workspace_dir: &Path,
+    remote: &str,
+    branch: &str,
+    timeout: Duration,
+) -> RemoteBranchProbe {
     let workspace_dir = workspace_dir.display().to_string();
-    run_git_with_timeout(
+    let full_ref = format!("refs/heads/{branch}");
+    match run_git_with_timeout(
         [
             "-C",
             workspace_dir.as_str(),
             "ls-remote",
-            "--exit-code",
             "--heads",
             remote,
-            branch,
+            full_ref.as_str(),
         ],
         None,
-        GIT_NETWORK_TIMEOUT,
-    )
-    .map(|output| !output.trim().is_empty())
-    .unwrap_or(false)
+        timeout,
+    ) {
+        Ok(output) => {
+            // ls-remote patterns match on ref-name tails; require an exact
+            // ref so `foo` doesn't match `refs/heads/team/foo`.
+            let exact = output
+                .lines()
+                .any(|line| line.split('\t').nth(1) == Some(full_ref.as_str()));
+            if exact {
+                RemoteBranchProbe::Present
+            } else {
+                RemoteBranchProbe::Absent
+            }
+        }
+        Err(error) => {
+            tracing::debug!(remote, branch, "ls-remote probe failed: {error:#}");
+            RemoteBranchProbe::Failed
+        }
+    }
+}
+
+/// Returns `true` when `<remote>` actually has a branch named `<branch>`.
+/// Used as a fallback when the local worktree has no remote-tracking ref but
+/// the branch may still be published — e.g. a push that never updated the
+/// local ref, or a pruned ref.
+///
+/// Cached per (worktree, remote, branch) — see `remote_branch_cache` for
+/// TTL, failure backoff, and the invalidation points (Helmor push, git
+/// watcher refs change, explicit refresh). Network failures report the last
+/// known answer, or `false` if there is none.
+pub fn remote_branch_exists(workspace_dir: &Path, remote: &str, branch: &str) -> bool {
+    remote_branch_cache::lookup(workspace_dir, remote, branch, || {
+        probe_remote_branch(workspace_dir, remote, branch, REMOTE_BRANCH_PROBE_TIMEOUT)
+    })
 }
 
 /// Resolve `refs/remotes/<remote>/<branch>` to its current commit SHA.

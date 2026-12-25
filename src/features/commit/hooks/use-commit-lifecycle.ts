@@ -819,8 +819,12 @@ export function useWorkspaceCommitLifecycle({
 			const mode = lc.mode;
 			void (async () => {
 				try {
-					const currentChangeRequest =
-						await refreshWorkspaceChangeRequest(workspaceId);
+					// Force: the agent may have just pushed, so skip any cached
+					// "branch not published" answer on the backend.
+					const currentChangeRequest = await refreshWorkspaceChangeRequest(
+						workspaceId,
+						{ forceRefresh: true },
+					);
 					console.log(
 						"[commitButton] refreshWorkspaceChangeRequest result",
 						workspaceId,

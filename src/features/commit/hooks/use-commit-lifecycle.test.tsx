@@ -300,6 +300,7 @@ describe("useWorkspaceCommitLifecycle", () => {
 		await waitFor(() => {
 			expect(apiMocks.refreshWorkspaceChangeRequest).toHaveBeenCalledWith(
 				"workspace-1",
+				{ forceRefresh: true },
 			);
 		});
 		await waitFor(() => {
@@ -522,9 +523,11 @@ describe("useWorkspaceCommitLifecycle", () => {
 		await waitFor(() => {
 			expect(apiMocks.refreshWorkspaceChangeRequest).toHaveBeenCalledWith(
 				"workspace-1",
+				{ forceRefresh: true },
 			);
 			expect(apiMocks.refreshWorkspaceChangeRequest).toHaveBeenCalledWith(
 				"workspace-2",
+				{ forceRefresh: true },
 			);
 		});
 		await waitFor(() => {

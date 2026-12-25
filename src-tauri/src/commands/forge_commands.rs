@@ -234,9 +234,15 @@ pub async fn resize_forge_cli_auth_terminal(
 pub async fn refresh_workspace_change_request(
     workspace_id: String,
     app: tauri::AppHandle,
+    force_refresh: Option<bool>,
 ) -> CmdResult<Option<ChangeRequestInfo>> {
     let lookup_workspace_id = workspace_id.clone();
     let (result, outcome) = run_blocking(move || {
+        if force_refresh.unwrap_or(false) {
+            // Explicit refresh (e.g. verifying a PR an agent just opened):
+            // don't trust a cached "branch not on remote" answer.
+            crate::git::remote_branch_cache::invalidate_all();
+        }
         let result = forge::refresh_workspace_change_request(&lookup_workspace_id)?;
         let outcome =
             crate::workspaces::sync_workspace_pr_state(&lookup_workspace_id, result.as_ref())?;
