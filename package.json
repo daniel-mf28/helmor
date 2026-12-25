@@ -36,6 +36,7 @@
 		"dev:e2e": "vite --config vite.e2e.config.ts",
 		"typecheck": "tsc --noEmit & (cd sidecar && bunx tsc --noEmit) & fail=0; for j in $(jobs -p); do wait $j || fail=1; done; exit $fail",
 		"tauri": "tauri",
+		"tauri:build:local": "tauri build --target \"$(rustc --print host-tuple)\" --bundles app",
 		"lint": "biome check . --config-path=./biome.json && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
 		"lint:fix": "biome check . --write --config-path=./biome.json && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --fix --allow-dirty -- -D warnings && cargo fmt --manifest-path src-tauri/Cargo.toml --all",
 		"dev:cli": "cd src-tauri && cargo run --bin helmor-cli --",

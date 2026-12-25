@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-shot installer: swap a freshly built Helmor.app into /Applications.
 #
-# Usage (from any worktree, after `bun run tauri build`):
+# Usage (from any worktree, after `bun run tauri:build:local`):
 #   scripts/fork/install-local-app.sh --detach
 # Then tell Daniel to quit Helmor (Cmd+Q). The script waits for that, swaps the
 # app, reopens it ONCE, and exits. See docs/fork-local-updates.md.
@@ -23,7 +23,20 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SRC="${HELMOR_INSTALL_SRC:-$REPO_ROOT/src-tauri/target/release/bundle/macos/Helmor.app}"
+# `bun run tauri:build:local` builds with an explicit host --target, so the app
+# lands under target/<triple>/release (sharing the helmor-cli compile that
+# prepare-sidecar already did). Plain `bun run tauri build` lands under
+# target/release. Take whichever bundle is newest.
+pick_src() {
+	local best="" cand
+	for cand in "$REPO_ROOT"/src-tauri/target/release/bundle/macos/Helmor.app \
+		"$REPO_ROOT"/src-tauri/target/*/release/bundle/macos/Helmor.app; do
+		[ -d "$cand" ] || continue
+		if [ -z "$best" ] || [ "$cand" -nt "$best" ]; then best="$cand"; fi
+	done
+	printf '%s' "$best"
+}
+SRC="${HELMOR_INSTALL_SRC:-$(pick_src)}"
 DEST="/Applications/Helmor.app"
 BACKUP="$HOME/helmor/Helmor-backup-previous.app"
 STATE="$REPO_ROOT/.agent-contexts/install-local-app"

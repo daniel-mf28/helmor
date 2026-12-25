@@ -1,6 +1,7 @@
 // Sidecar bundler. Builds the compiled Bun binary. (A script rather than the
 // `bun build --compile` CLI so the cross-compile target mapping can ride along.)
 
+import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -65,3 +66,23 @@ if (!result.success) {
 }
 
 for (const out of result.outputs) console.log(`compiled → ${out.path}`);
+
+// When Bun compiles with an explicit `target` (every `tauri build --target …`,
+// including `bun run tauri:build:local`), the macOS binary it writes keeps a
+// linker ad-hoc signature that no longer matches its contents: `codesign -v`
+// reports "invalid signature" and macOS kills the sidecar at launch
+// ("Invalid Page"), so Helmor never gets the sidecar's ready event. Re-sign it
+// ad hoc here so every macOS build path ships a valid signature. Release builds
+// with APPLE_SIGNING_IDENTITY are re-signed again (with --force) by
+// scripts/prepare-sidecar.mjs, so this never replaces the real identity.
+const outfile = join(SIDECAR_ROOT, "dist/helmor-sidecar");
+const buildsForMac = !bunTarget || bunTarget.startsWith("bun-darwin");
+if (process.platform === "darwin" && buildsForMac) {
+	execFileSync("codesign", ["--force", "--sign", "-", outfile], {
+		stdio: "inherit",
+	});
+	execFileSync("codesign", ["--verify", "--strict", outfile], {
+		stdio: "inherit",
+	});
+	console.log(`[build] ad-hoc signed → ${outfile}`);
+}
