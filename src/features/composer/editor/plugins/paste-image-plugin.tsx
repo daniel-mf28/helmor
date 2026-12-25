@@ -12,11 +12,14 @@ import {
 	$createLineBreakNode,
 	$createParagraphNode,
 	$createTextNode,
+	$getNodeByKey,
 	$getRoot,
 	$getSelection,
 	$isElementNode,
 	$isRangeSelection,
 	COMMAND_PRIORITY_CRITICAL,
+	type LexicalNode,
+	type NodeKey,
 	PASTE_COMMAND,
 } from "lexical";
 import { useEffect, useRef } from "react";
@@ -25,6 +28,11 @@ import { buildComposerPreviewInsertItem } from "@/lib/composer-insert";
 import { isImagePath } from "@/lib/path-util";
 import { $createCustomTagBadgeNode } from "../custom-tag-badge-node";
 import { $createImageBadgeNode } from "../image-badge-node";
+import {
+	$createPendingImageNode,
+	$isPendingImageNode,
+	PendingImageNode,
+} from "../pending-image-node";
 
 /** Read a File/Blob as a base64 string (without the data: prefix). */
 function readFileAsBase64(file: File): Promise<string> {
@@ -41,7 +49,7 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 /** Append a node at the end of the last paragraph and move cursor after it. */
-function $appendToEnd(...nodes: import("lexical").LexicalNode[]) {
+function $appendToEnd(...nodes: LexicalNode[]) {
 	const root = $getRoot();
 	let lastChild = root.getLastChild();
 	if (!lastChild || !$isElementNode(lastChild)) {
@@ -89,6 +97,32 @@ export function PasteImagePlugin({
 	const [editor] = useLexicalComposerContext();
 	const sessionIdRef = useRef<string>(sessionId);
 	sessionIdRef.current = sessionId;
+	/** Placeholders this plugin is still waiting to fill. */
+	const pendingKeysRef = useRef<Set<NodeKey>>(new Set());
+
+	// Any placeholder we aren't tracking (restored from a persisted draft,
+	// copied, or orphaned by an editor-state swap) is removed immediately.
+	useEffect(() => {
+		if (!editor.hasNodes([PendingImageNode])) return;
+		return editor.registerMutationListener(PendingImageNode, (mutations) => {
+			const orphans = [...mutations]
+				.filter(
+					([key, type]) =>
+						type !== "destroyed" && !pendingKeysRef.current.has(key),
+				)
+				.map(([key]) => key);
+			if (orphans.length === 0) return;
+			editor.update(
+				() => {
+					for (const key of orphans) {
+						const node = $getNodeByKey(key);
+						if ($isPendingImageNode(node)) node.remove();
+					}
+				},
+				{ tag: "history-merge" },
+			);
+		});
+	}, [editor]);
 
 	useEffect(() => {
 		return editor.registerCommand(
@@ -108,22 +142,60 @@ export function PasteImagePlugin({
 				if (imageFiles.length > 0) {
 					event.preventDefault();
 
-					for (const file of imageFiles) {
+					// Reserve each image's slot at the caret at paste time, in
+					// clipboard order. The async save later swaps the placeholder in
+					// place — it never touches the selection, so typing during the
+					// save stays where the user put it. The session id is captured
+					// at paste time so a session switch can't misfile the image.
+					const pasteSessionId = sessionIdRef.current;
+					const savePlaceholder = (file: File, key: NodeKey) => {
+						const settle = (savedPath: string | null) => {
+							editor.update(
+								() => {
+									pendingKeysRef.current.delete(key);
+									const placeholder = $getNodeByKey(key);
+									// Gone = user deleted it or the editor was reloaded
+									// (e.g. session switch) — drop the image silently.
+									if (!$isPendingImageNode(placeholder)) return;
+									if (savedPath) {
+										placeholder.replace($createImageBadgeNode(savedPath));
+									} else {
+										placeholder.remove();
+									}
+								},
+								{ tag: "history-merge" },
+							);
+						};
 						readFileAsBase64(file)
 							.then((base64) =>
-								savePastedImage(base64, file.type, sessionIdRef.current),
+								savePastedImage(base64, file.type, pasteSessionId),
 							)
-							.then((savedPath) => {
-								editor.update(() => {
-									// Use $appendToEnd instead of selection-based insert,
-									// because the selection may be stale after async operations.
-									$appendToEnd($createImageBadgeNode(savedPath));
-								});
-							})
-							.catch((err) => {
+							.then(settle, (err) => {
 								console.error("[PasteImagePlugin] Failed to save image:", err);
+								settle(null);
 							});
-					}
+					};
+
+					// PASTE_COMMAND may dispatch inside an active update, in which case
+					// this callback is deferred — so the saves start from inside it,
+					// once the placeholder keys actually exist.
+					editor.update(() => {
+						const placeholders = imageFiles.map(() =>
+							$createPendingImageNode(),
+						);
+						for (const node of placeholders) {
+							pendingKeysRef.current.add(node.getKey());
+						}
+						const selection = $getSelection();
+						if ($isRangeSelection(selection)) {
+							selection.insertNodes([...placeholders, $createTextNode(" ")]);
+						} else {
+							$appendToEnd(...placeholders);
+						}
+						imageFiles.forEach((file, index) => {
+							savePlaceholder(file, placeholders[index].getKey());
+						});
+					});
 
 					return true;
 				}

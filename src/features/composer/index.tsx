@@ -81,6 +81,7 @@ import {
 import { CustomTagBadgeNode } from "./editor/custom-tag-badge-node";
 import { FileBadgeNode } from "./editor/file-badge-node";
 import { ImageBadgeNode } from "./editor/image-badge-node";
+import { PendingImageNode } from "./editor/pending-image-node";
 import { AutoResizePlugin } from "./editor/plugins/auto-resize-plugin";
 import { CompositionGuardPlugin } from "./editor/plugins/composition-guard-plugin";
 import { DraftPersistencePlugin } from "./editor/plugins/draft-persistence-plugin";
@@ -91,13 +92,14 @@ import { FileMentionPlugin } from "./editor/plugins/file-mention-plugin";
 import { HasContentPlugin } from "./editor/plugins/has-content-plugin";
 import { HistoryRecallPlugin } from "./editor/plugins/history-recall-plugin";
 import { PasteImagePlugin } from "./editor/plugins/paste-image-plugin";
+import { PendingImagesPlugin } from "./editor/plugins/pending-images-plugin";
 import { ShimmerKeywordPlugin } from "./editor/plugins/shimmer-keyword-plugin";
 import { SlashCommandPlugin } from "./editor/plugins/slash-command-plugin";
 import { SubmitPlugin } from "./editor/plugins/submit-plugin";
 import { TerminalDirectivePlugin } from "./editor/plugins/terminal-directive-plugin";
 import { ShimmerKeywordNode } from "./editor/shimmer-keyword-node";
 import { TerminalDirectiveNode } from "./editor/terminal-directive-node";
-import { $extractComposerContent } from "./editor/utils";
+import { $extractComposerContent, $hasPendingImages } from "./editor/utils";
 import { $appendComposerInsertItems } from "./editor-ops";
 import { FastModeLottieIcon } from "./fast-mode-lottie-icon";
 import { GoalReplaceConfirm } from "./goal-replace-confirm";
@@ -387,6 +389,8 @@ export const WorkspaceComposer = memo(function WorkspaceComposer({
 	const composerRootRef = useRef<HTMLDivElement | null>(null);
 	const consumedInsertRequestIdsRef = useRef<Set<string>>(new Set());
 	const [hasContent, setHasContent] = useState(false);
+	// A pasted image is still being saved — submitting now would drop it.
+	const [hasPendingImages, setHasPendingImages] = useState(false);
 	const [isInputFocused, setIsInputFocused] = useState(false);
 	const [modelPickerOpen, setModelPickerOpen] = useState(false);
 	const [terminalDirectiveState, setTerminalDirectiveState] = useState({
@@ -543,6 +547,7 @@ export const WorkspaceComposer = memo(function WorkspaceComposer({
 		!disabled &&
 		!submitDisabled &&
 		!hasPendingInteraction &&
+		!hasPendingImages &&
 		Boolean(selectedModel) &&
 		(hasContent || startSubmitMenu);
 	const sendDisabled = !submitEnabled || sending;
@@ -565,6 +570,7 @@ export const WorkspaceComposer = memo(function WorkspaceComposer({
 			AddDirTriggerNode,
 			ShimmerKeywordNode,
 			TerminalDirectiveNode,
+			PendingImageNode,
 		],
 		onError: onEditorError,
 	}).current;
@@ -668,13 +674,16 @@ export const WorkspaceComposer = memo(function WorkspaceComposer({
 			let images: string[] = [];
 			let files: string[] = [];
 			let customTags: ComposerCustomTag[] = [];
+			let pendingImages = false;
 			editor.read(() => {
+				pendingImages = $hasPendingImages();
 				const result = $extractComposerContent();
 				prompt = result.text;
 				images = result.images;
 				files = result.files;
 				customTags = result.customTags;
 			});
+			if (pendingImages) return;
 			if (
 				!prompt &&
 				images.length === 0 &&
@@ -1016,6 +1025,7 @@ export const WorkspaceComposer = memo(function WorkspaceComposer({
 							) : null}
 							<EditablePlugin disabled={inputDisabled} />
 							<HasContentPlugin onChange={setHasContent} />
+							<PendingImagesPlugin onChange={setHasPendingImages} />
 							<ShimmerKeywordPlugin keywords={SHIMMER_KEYWORDS} />
 							<TerminalDirectivePlugin
 								enabled={Boolean(onChangeTerminalMode) && !inputDisabled}
