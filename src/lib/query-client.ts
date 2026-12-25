@@ -19,6 +19,7 @@ import {
 	getSessionCodexGoal,
 	getSessionContextUsage,
 	getSessionPlanState,
+	getStorageStats,
 	getWorkspaceAccountProfile,
 	getWorkspaceForge,
 	listActiveStreams,
@@ -82,6 +83,7 @@ export const helmorQueryKeys = {
 	sessionPlanState: (sessionId: string) =>
 		["sessionPlanState", sessionId] as const,
 	codexRateLimits: ["codexRateLimits"] as const,
+	storageStats: ["storageStats"] as const,
 	/** Prefix for every account's usage query — use it to invalidate all. */
 	claudeRateLimits: ["claudeRateLimits"] as const,
 	/** One account's usage (`null` = the default account). */
@@ -579,6 +581,20 @@ export function claudeRateLimitsQueryOptions(
 		refetchInterval: enabled ? RATE_LIMITS_STALE_TIME : false,
 		refetchOnWindowFocus: true,
 		enabled,
+	});
+}
+
+const STORAGE_STATS_INTERVAL = 30 * 60_000;
+
+/** Workspace disk usage for the sidebar. Measuring walks every worktree, so
+ *  it refreshes on a slow timer and never on window focus. */
+export function storageStatsQueryOptions() {
+	return queryOptions({
+		queryKey: helmorQueryKeys.storageStats,
+		queryFn: () => getStorageStats(),
+		staleTime: STORAGE_STATS_INTERVAL,
+		refetchInterval: STORAGE_STATS_INTERVAL,
+		refetchOnWindowFocus: false,
 	});
 }
 

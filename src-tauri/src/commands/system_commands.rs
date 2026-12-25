@@ -1559,6 +1559,16 @@ pub fn get_data_info() -> CmdResult<DataInfo> {
     })
 }
 
+/// Disk usage of Helmor-owned workspace directories plus free space on the
+/// data volume. Slow on first call (walks every worktree); cached in the
+/// backend for 15 minutes unless `force` is set.
+#[tauri::command]
+pub async fn get_storage_stats(
+    force: Option<bool>,
+) -> CmdResult<crate::storage_stats::StorageStats> {
+    run_blocking(move || crate::storage_stats::storage_stats(force.unwrap_or(false))).await
+}
+
 #[tauri::command]
 pub async fn drain_pending_cli_sends() -> CmdResult<Vec<service::PendingCliSend>> {
     run_blocking(service::drain_pending_cli_sends).await

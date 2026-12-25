@@ -3591,6 +3591,30 @@ export async function getClaudeRateLimits(
 	});
 }
 
+export type WorkspaceStorage = {
+	workspaceId: string;
+	repoId: string;
+	repoName: string;
+	bytes: number;
+	/** Same directory as an earlier entry; `bytes` repeats it. Skip in sums. */
+	shared: boolean;
+};
+
+export type StorageStats = {
+	workspaces: WorkspaceStorage[];
+	totalBytes: number;
+	/** Free space on the volume holding Helmor's data; null if unknown. */
+	freeBytes: number | null;
+	measuredAtMs: number;
+};
+
+/** Disk usage of Helmor-owned workspace directories. The first call walks
+ *  every worktree and can take a while; the backend caches the result for
+ *  15 minutes unless `force` is set. */
+export async function getStorageStats(force = false): Promise<StorageStats> {
+	return await invoke<StorageStats>("get_storage_stats", { force });
+}
+
 /** An existing `~/.claude-*` config dir offered as a Claude account. */
 export type DetectedClaudeAccount = {
 	configDir: string;

@@ -59,6 +59,7 @@ import {
 	readStoredSectionOpenState,
 	writeStoredSectionOpenState,
 } from "./open-state";
+import { projectColorVar } from "./project-color";
 import { WorkspaceRowItem } from "./row-item";
 import {
 	ARCHIVED_SECTION_ID,
@@ -886,7 +887,13 @@ export const WorkspacesSidebar = memo(function WorkspacesSidebar({
 						) : (
 							<GroupIcon tone={item.group.tone} />
 						)}
-						<span>
+						<span
+							style={
+								isRepoGroup && repoId
+									? { color: projectColorVar(repoId) }
+									: undefined
+							}
+						>
 							{isRepoGroup ? (
 								item.group.label
 							) : (
@@ -1016,9 +1023,10 @@ export const WorkspacesSidebar = memo(function WorkspacesSidebar({
 			}
 
 			// kind === "row"
+			const rowRepoId = repoIdFromGroupId(item.groupId);
 			return (
 				<div
-					className={cn("pl-2", item.stackMeta && "relative")}
+					className="relative pl-2"
 					data-workspace-drop-group-id={item.groupId}
 					data-workspace-dnd-row="true"
 					data-workspace-dnd-row-id={item.row.id}
@@ -1074,6 +1082,16 @@ export const WorkspacesSidebar = memo(function WorkspacesSidebar({
 								</TooltipContent>
 							</Tooltip>
 						</>
+					) : rowRepoId ? (
+						// Project stripe. Runs 2px past the row to bridge the
+						// inter-row gap, like the stack connector — which owns
+						// this gutter instead when the row is part of a stack.
+						<span
+							aria-hidden
+							data-project-stripe
+							className="pointer-events-none absolute left-[2px] top-0 -bottom-0.5 w-[2px] rounded-full opacity-70"
+							style={{ backgroundColor: projectColorVar(rowRepoId) }}
+						/>
 					) : null}
 					<WorkspaceRowItem
 						row={item.row}

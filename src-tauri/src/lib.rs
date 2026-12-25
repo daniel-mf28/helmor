@@ -26,6 +26,7 @@ pub mod schema;
 pub mod service;
 mod shell_env;
 pub mod sidecar;
+pub mod storage_stats;
 mod system_limits;
 pub mod terminal;
 pub mod ui_sync;
@@ -412,6 +413,7 @@ pub fn run() {
             commands::local_llm_commands::get_local_llm_reading_progress,
             commands::system_commands::get_cli_status,
             commands::system_commands::get_data_info,
+            commands::system_commands::get_storage_stats,
             commands::system_commands::get_agent_login_status,
             commands::system_commands::get_agent_versions,
             commands::system_commands::get_helmor_skills_status,

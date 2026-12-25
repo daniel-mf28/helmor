@@ -363,6 +363,16 @@ describe("settings", () => {
 		expect(settings.darkTheme).toBe("catppuccin-mocha");
 	});
 
+	it("accepts the pastel and paper presets", () => {
+		window.localStorage.setItem("helmor-light-theme", "warm-paper");
+		window.localStorage.setItem("helmor-dark-theme", "kanagawa");
+
+		const settings = getPreloadedSettings();
+
+		expect(settings.lightTheme).toBe("warm-paper");
+		expect(settings.darkTheme).toBe("kanagawa");
+	});
+
 	it("preloads Ink & Coral for either appearance mode", () => {
 		window.localStorage.setItem("helmor-light-theme", "ink-coral");
 		window.localStorage.setItem("helmor-dark-theme", "ink-coral");

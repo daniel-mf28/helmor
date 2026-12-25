@@ -128,6 +128,21 @@ describe("WorkspaceInspectorSidebar Actions section", () => {
 		cleanup();
 	});
 
+	it("drawer mode shows only the script tabs and hands open/close to the drawer", async () => {
+		const onToggleDrawer = vi.fn();
+		renderInspector({ scriptsOnly: true, drawerOpen: true, onToggleDrawer });
+
+		expect(screen.getByLabelText("Inspector section Tabs")).toBeInTheDocument();
+		expect(
+			screen.queryByLabelText("Inspector section Actions"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByLabelText("Inspector section Git"),
+		).not.toBeInTheDocument();
+		// No git diff is fetched for a list that is never shown.
+		expect(apiMocks.listWorkspaceChanges).not.toHaveBeenCalled();
+	});
+
 	it("hides deployments and checks when remote arrays are empty", async () => {
 		renderInspector();
 

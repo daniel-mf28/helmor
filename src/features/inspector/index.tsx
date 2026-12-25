@@ -19,6 +19,7 @@ import { useI18n } from "@/lib/i18n";
 import { helmorQueryKeys } from "@/lib/query-client";
 import { useSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
+import { useShellEvent } from "@/shell/event-bus";
 import { useWorkspaceInspectorSidebar } from "./hooks/use-inspector";
 import { useScriptStatus } from "./hooks/use-script-status";
 import { useSetupAutoRun } from "./hooks/use-setup-auto-run";
@@ -122,6 +123,14 @@ type WorkspaceInspectorSidebarProps = {
 	 * default landing section.
 	 */
 	onOpenSettings?: (initialSection?: SettingsSection) => void;
+	/**
+	 * Bottom-drawer mode: render only the Setup / Run / Terminal tabs, filling
+	 * the container. Open/closed is then owned by the drawer (`drawerOpen` /
+	 * `onToggleDrawer`) instead of the tabs' own collapse state.
+	 */
+	scriptsOnly?: boolean;
+	drawerOpen?: boolean;
+	onToggleDrawer?: () => void;
 };
 
 export function WorkspaceInspectorSidebar({
@@ -148,6 +157,9 @@ export function WorkspaceInspectorSidebar({
 	changeRequest,
 	forgeIsRefreshing = false,
 	onOpenSettings,
+	scriptsOnly = false,
+	drawerOpen = true,
+	onToggleDrawer,
 }: WorkspaceInspectorSidebarProps) {
 	const { t } = useI18n();
 	const queryClient = useQueryClient();
@@ -162,22 +174,31 @@ export function WorkspaceInspectorSidebar({
 		flashingPaths,
 		handleResizeStart,
 		handleToggleActions,
-		handleToggleTabs,
+		handleToggleTabs: handleToggleOwnTabs,
 		isActionsResizing,
 		isResizing,
 		isTabsResizing,
 		repoScripts,
 		scriptsLoaded,
 		setActiveTab,
-		tabsOpen,
+		tabsOpen: ownTabsOpen,
 		tabsWrapperRef,
 	} = useWorkspaceInspectorSidebar({
+		scriptsOnly,
 		workspaceRootPath,
 		workspaceId: workspaceId ?? null,
 		repoId: repoId ?? null,
 		workspaceState: workspaceState ?? null,
 		workspaceActiveRunActionId: workspaceActiveRunActionId ?? null,
 	});
+
+	// In drawer mode "tabs open" IS "drawer open": collapsing the tabs hides
+	// the whole drawer, and every shortcut that toggles them drives it.
+	const tabsOpen = scriptsOnly ? drawerOpen : ownTabsOpen;
+	const handleToggleTabs = useCallback(() => {
+		if (scriptsOnly) onToggleDrawer?.();
+		else handleToggleOwnTabs();
+	}, [scriptsOnly, onToggleDrawer, handleToggleOwnTabs]);
 
 	// Resolve which run action drives the dropdown's checked entry, the Run
 	// tab's status icon, and the Run / Cmd+R lifecycle. Defaults to the
@@ -442,6 +463,23 @@ export function WorkspaceInspectorSidebar({
 		setActiveTab,
 	]);
 
+	// Left-sidebar Run / Setup / Terminal buttons. The shell has already
+	// opened the drawer; this only brings the right tab forward.
+	useShellEvent("show-scripts-tab", ({ tab }) => {
+		if (tab !== "terminal") {
+			setActiveTab(tab);
+			return;
+		}
+		if (terminalInstances.length === 0) {
+			if (canSpawnTerminal) handleAddTerminal();
+			return;
+		}
+		const current = terminalInstances.find((t) => t.id === activeTab);
+		if (!current) {
+			setActiveTab(terminalInstances[terminalInstances.length - 1].id);
+		}
+	});
+
 	const terminalShortcutHandlers = useMemo<ShortcutHandler[]>(
 		() => [
 			{
@@ -515,13 +553,17 @@ export function WorkspaceInspectorSidebar({
 	const activeTerminalInstance = isTerminalTabActive
 		? terminalInstances.find((t) => t.id === activeTab)
 		: undefined;
-	const canHoverExpand = isTerminalTabActive
-		? appSettings.terminalHoverExpansion &&
-			!activeTerminalInstance?.hoverZoomDisabled
-		: appSettings.terminalHoverExpansion &&
-			(scriptTabState === "running" ||
-				scriptTabState === "success" ||
-				scriptTabState === "failure");
+	// No hover-zoom in the drawer: it already spans the chat's width, and the
+	// zoom is anchored for a narrow right-hand column.
+	const canHoverExpand = scriptsOnly
+		? false
+		: isTerminalTabActive
+			? appSettings.terminalHoverExpansion &&
+				!activeTerminalInstance?.hoverZoomDisabled
+			: appSettings.terminalHoverExpansion &&
+				(scriptTabState === "running" ||
+					scriptTabState === "success" ||
+					scriptTabState === "failure");
 
 	return (
 		<div
@@ -531,55 +573,59 @@ export function WorkspaceInspectorSidebar({
 				isResizing && "select-none",
 			)}
 		>
-			<ChangesSection
-				sectionRef={changesRef}
-				workspaceId={workspaceId ?? null}
-				workspaceRootPath={workspaceRootPath ?? null}
-				workspaceBranch={workspaceBranch ?? null}
-				workspaceRemote={workspaceRemote ?? null}
-				workspaceRemoteUrl={workspaceRemoteUrl ?? null}
-				workspaceTargetBranch={workspaceTargetBranch ?? null}
-				changes={changes}
-				changesLoaded={changesLoaded}
-				editorMode={editorMode}
-				activeEditor={activeEditor}
-				preferredEditor={preferredEditor}
-				onOpenEditorFile={onOpenEditorFile}
-				flashingPaths={flashingPaths}
-				onCommitAction={onCommitAction}
-				commitButtonMode={commitButtonMode}
-				commitButtonState={commitButtonState}
-				changeRequest={changeRequest ?? null}
-				forgeIsRefreshing={forgeIsRefreshing}
-			/>
-			{actionsOpen ? (
-				<HorizontalResizeHandle
-					onMouseDown={handleResizeStart("actions")}
-					isActive={isActionsResizing}
-				/>
-			) : null}
-			<ActionsSection
-				workspaceId={workspaceId ?? null}
-				workspaceState={workspaceState ?? null}
-				repoId={repoId ?? null}
-				workspaceRemote={workspaceRemote ?? null}
-				sectionRef={actionsRef}
-				open={actionsOpen}
-				onToggle={handleToggleActions}
-				onCommitAction={onCommitAction}
-				onReviewAction={onReviewAction}
-				currentSessionId={currentSessionId ?? null}
-				onQueuePendingPromptForSession={onQueuePendingPromptForSession}
-				commitButtonMode={commitButtonMode}
-				commitButtonState={commitButtonState}
-				changeRequest={changeRequest ?? null}
-			/>
-			{tabsOpen ? (
-				<HorizontalResizeHandle
-					onMouseDown={handleResizeStart("tabs")}
-					isActive={isTabsResizing}
-				/>
-			) : null}
+			{scriptsOnly ? null : (
+				<>
+					<ChangesSection
+						sectionRef={changesRef}
+						workspaceId={workspaceId ?? null}
+						workspaceRootPath={workspaceRootPath ?? null}
+						workspaceBranch={workspaceBranch ?? null}
+						workspaceRemote={workspaceRemote ?? null}
+						workspaceRemoteUrl={workspaceRemoteUrl ?? null}
+						workspaceTargetBranch={workspaceTargetBranch ?? null}
+						changes={changes}
+						changesLoaded={changesLoaded}
+						editorMode={editorMode}
+						activeEditor={activeEditor}
+						preferredEditor={preferredEditor}
+						onOpenEditorFile={onOpenEditorFile}
+						flashingPaths={flashingPaths}
+						onCommitAction={onCommitAction}
+						commitButtonMode={commitButtonMode}
+						commitButtonState={commitButtonState}
+						changeRequest={changeRequest ?? null}
+						forgeIsRefreshing={forgeIsRefreshing}
+					/>
+					{actionsOpen ? (
+						<HorizontalResizeHandle
+							onMouseDown={handleResizeStart("actions")}
+							isActive={isActionsResizing}
+						/>
+					) : null}
+					<ActionsSection
+						workspaceId={workspaceId ?? null}
+						workspaceState={workspaceState ?? null}
+						repoId={repoId ?? null}
+						workspaceRemote={workspaceRemote ?? null}
+						sectionRef={actionsRef}
+						open={actionsOpen}
+						onToggle={handleToggleActions}
+						onCommitAction={onCommitAction}
+						onReviewAction={onReviewAction}
+						currentSessionId={currentSessionId ?? null}
+						onQueuePendingPromptForSession={onQueuePendingPromptForSession}
+						commitButtonMode={commitButtonMode}
+						commitButtonState={commitButtonState}
+						changeRequest={changeRequest ?? null}
+					/>
+					{tabsOpen ? (
+						<HorizontalResizeHandle
+							onMouseDown={handleResizeStart("tabs")}
+							isActive={isTabsResizing}
+						/>
+					) : null}
+				</>
+			)}
 			<InspectorTabsSection
 				wrapperRef={tabsWrapperRef}
 				open={tabsOpen}

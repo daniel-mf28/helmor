@@ -788,3 +788,187 @@
 	--ring-default: oklch(0.787 0.119 304.8);
 	--sidebar-item-active-bg: oklch(0.404 0.032 280.2);
 }
+
+/* ── Pastel & paper presets ───────────────────────────────────────────────
+   Single-mode presets: Warm Paper is light-only, the rest are dark-only. A
+   preset saved for the other mode simply falls through to the default
+   tokens. Unlike the older presets these also tint the chat bubble / code
+   surface, because neutral grey reads as dirty on a tinted base; contrast
+   stays at or above the default light/dark values. */
+
+/* Warm Paper (cream chrome, terracotta accent) */
+.theme-warm-paper:not(.dark) {
+	color-scheme: light;
+	--bg-base: oklch(0.957 0.017 84.6);
+	--bg-surface: oklch(0.921 0.023 84.6);
+	--bg-elevated: oklch(0.895 0.027 82.4);
+	--bg-overlay: oklch(0.977 0.013 86.8);
+	--fg-default: oklch(0.315 0.02 54.3);
+	--fg-muted: oklch(0.538 0.028 65.2);
+	--fg-subtle: oklch(0.675 0.03 70.8);
+	--fg-disabled: oklch(0.751 0.028 74.7);
+	--border-default: oklch(0.862 0.03 80.6);
+	--border-subtle: oklch(0.898 0.025 81.1);
+	--border-strong: oklch(0.798 0.035 80.3);
+	--accent-default: oklch(0.559 0.137 40);
+	--accent-fg: oklch(0.982 0.013 71.3);
+	--accent-hover: oklch(0.509 0.137 40);
+	--accent-muted: oklch(0.895 0.027 82.4);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.559 0.137 40);
+	--sidebar-item-active-bg: oklch(0.871 0.03 80.6);
+	--panel-message-user-bg: oklch(0.915 0.025 83.4);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.924 0.023 84.6);
+}
+
+/* Graphite & Amber (near-black chrome, single amber accent) */
+.dark.theme-graphite-amber {
+	color-scheme: dark;
+	--bg-base: oklch(0.209 0.006 271.1);
+	--bg-surface: oklch(0.177 0.004 264.5);
+	--bg-elevated: oklch(0.244 0.008 274.6);
+	--bg-overlay: oklch(0.244 0.008 274.6);
+	--fg-default: oklch(0.874 0.013 86.8);
+	--fg-muted: oklch(0.674 0.012 84.6);
+	--fg-subtle: oklch(0.518 0.01 84.6);
+	--fg-disabled: oklch(0.442 0.008 88.7);
+	--border-default: oklch(0.277 0.007 274.7);
+	--border-subtle: oklch(0.244 0.008 274.6);
+	--border-strong: oklch(0.338 0.009 276.9);
+	--accent-default: oklch(0.779 0.146 72.1);
+	--accent-fg: oklch(0.191 0.028 84.5);
+	--accent-hover: oklch(0.829 0.146 72.1);
+	--accent-muted: oklch(0.244 0.008 274.6);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.779 0.146 72.1);
+	--sidebar-item-active-bg: oklch(0.29 0.009 276.8);
+	--panel-message-user-bg: oklch(0.253 0.008 274.6);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.235 0.006 271.2);
+}
+
+/* Kanagawa (neutral ink-grey chrome, parchment text, dusty blue accent) */
+.dark.theme-kanagawa {
+	color-scheme: dark;
+	--bg-base: oklch(0.274 0.005 286);
+	--bg-surface: oklch(0.236 0.006 286);
+	--bg-elevated: oklch(0.311 0.007 286);
+	--bg-overlay: oklch(0.311 0.007 286);
+	--fg-default: oklch(0.876 0.039 99.1);
+	--fg-muted: oklch(0.722 0.014 106.7);
+	--fg-subtle: oklch(0.561 0.012 101);
+	--fg-disabled: oklch(0.459 0.008 286.1);
+	--border-default: oklch(0.323 0.009 285.9);
+	--border-subtle: oklch(0.295 0.007 286);
+	--border-strong: oklch(0.389 0.01 285.9);
+	--accent-default: oklch(0.694 0.095 263.7);
+	--accent-fg: oklch(0.203 0.014 285.1);
+	--accent-hover: oklch(0.744 0.095 263.7);
+	--accent-muted: oklch(0.311 0.007 286);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.694 0.095 263.7);
+	--sidebar-item-active-bg: oklch(0.35 0.009 285.9);
+	--panel-message-user-bg: oklch(0.307 0.007 286);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.241 0.006 286);
+}
+
+/* Gruvbox Soft (warm charcoal chrome, faded orange accent) */
+.dark.theme-gruvbox-soft {
+	color-scheme: dark;
+	--bg-base: oklch(0.277 0 0);
+	--bg-surface: oklch(0.241 0.005 219.7);
+	--bg-elevated: oklch(0.311 0.003 48.6);
+	--bg-overlay: oklch(0.311 0.003 48.6);
+	--fg-default: oklch(0.811 0.057 81.2);
+	--fg-muted: oklch(0.69 0.035 76.3);
+	--fg-subtle: oklch(0.55 0.023 62.6);
+	--fg-disabled: oklch(0.444 0.014 59.3);
+	--border-default: oklch(0.344 0.007 48.5);
+	--border-subtle: oklch(0.311 0.003 48.6);
+	--border-strong: oklch(0.411 0.012 51.9);
+	--accent-default: oklch(0.721 0.136 51.8);
+	--accent-fg: oklch(0.241 0.005 219.7);
+	--accent-hover: oklch(0.771 0.136 51.8);
+	--accent-muted: oklch(0.311 0.003 48.6);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.721 0.136 51.8);
+	--sidebar-item-active-bg: oklch(0.375 0.009 53.2);
+	--panel-message-user-bg: oklch(0.311 0.003 48.6);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.262 0.005 219.7);
+}
+
+/* Mocha Noir (Catppuccin pastels on a near-black base) */
+.dark.theme-mocha-noir {
+	color-scheme: dark;
+	--bg-base: oklch(0.183 0.02 284.2);
+	--bg-surface: oklch(0.153 0.015 284.5);
+	--bg-elevated: oklch(0.232 0.027 280.9);
+	--bg-overlay: oklch(0.232 0.027 280.9);
+	--fg-default: oklch(0.879 0.043 272.3);
+	--fg-muted: oklch(0.751 0.04 273.9);
+	--fg-subtle: oklch(0.55 0.034 277.1);
+	--fg-disabled: oklch(0.43 0.035 278.5);
+	--border-default: oklch(0.267 0.03 281.4);
+	--border-subtle: oklch(0.232 0.027 280.9);
+	--border-strong: oklch(0.324 0.032 282);
+	--accent-default: oklch(0.787 0.119 304.8);
+	--accent-fg: oklch(0.183 0.02 284.2);
+	--accent-hover: oklch(0.837 0.119 304.8);
+	--accent-muted: oklch(0.232 0.027 280.9);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.787 0.119 304.8);
+	--sidebar-item-active-bg: oklch(0.28 0.031 281.6);
+	--panel-message-user-bg: oklch(0.232 0.027 280.9);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.168 0.017 284.5);
+}
+
+/* Lilac Ink (deep navy chrome, periwinkle accent) */
+.dark.theme-lilac-ink {
+	color-scheme: dark;
+	--bg-base: oklch(0.22 0.035 266.5);
+	--bg-surface: oklch(0.188 0.03 265.9);
+	--bg-elevated: oklch(0.262 0.04 265.2);
+	--bg-overlay: oklch(0.262 0.04 265.2);
+	--fg-default: oklch(0.903 0.032 274.1);
+	--fg-muted: oklch(0.725 0.052 271.4);
+	--fg-subtle: oklch(0.552 0.067 271.8);
+	--fg-disabled: oklch(0.438 0.061 271.8);
+	--border-default: oklch(0.296 0.048 266.9);
+	--border-subtle: oklch(0.262 0.04 265.2);
+	--border-strong: oklch(0.374 0.056 266.3);
+	--accent-default: oklch(0.789 0.107 277.2);
+	--accent-fg: oklch(0.22 0.035 266.5);
+	--accent-hover: oklch(0.839 0.107 277.2);
+	--accent-muted: oklch(0.262 0.04 265.2);
+	--accent-muted-fg: var(--fg-default);
+	--ring-default: oklch(0.789 0.107 277.2);
+	--sidebar-item-active-bg: oklch(0.329 0.056 266.8);
+	--panel-message-user-bg: oklch(0.262 0.04 265.2);
+	--panel-message-assistant-fg: var(--fg-default);
+	--panel-code-bg: oklch(0.202 0.034 265.5);
+}
+
+/* ── Project colours ──────────────────────────────────────────────────────
+   Sidebar project identity (header label + row stripe). Like the status
+   palette these follow light/dark only: deeper in light, pastel in dark. */
+:root {
+	--project-color-1: oklch(0.52 0.15 300);
+	--project-color-2: oklch(0.52 0.13 255);
+	--project-color-3: oklch(0.55 0.15 350);
+	--project-color-4: oklch(0.58 0.13 55);
+	--project-color-5: oklch(0.58 0.11 90);
+	--project-color-6: oklch(0.55 0.16 20);
+}
+
+.dark {
+	--project-color-1: oklch(0.78 0.1 300);
+	--project-color-2: oklch(0.77 0.09 255);
+	--project-color-3: oklch(0.8 0.09 350);
+	--project-color-4: oklch(0.8 0.09 55);
+	--project-color-5: oklch(0.85 0.09 90);
+	--project-color-6: oklch(0.75 0.11 20);
+}
