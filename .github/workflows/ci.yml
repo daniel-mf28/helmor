@@ -161,10 +161,14 @@ jobs:
   # ---------- Test ----------
 
   frontend-test:
-    name: Frontend Test
+    name: Frontend Test (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -172,9 +176,11 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run frontend tests
-        run: bun run test:frontend
+        run: bun run test:frontend --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   sidecar-test:
     name: Sidecar Test
