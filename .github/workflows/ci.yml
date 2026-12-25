@@ -10,8 +10,7 @@ name: CI
 # cross-cutting tooling change force-runs the full suite and can never
 # silently skip a lane. paths-filter flattens nested anchor lists.
 #
-# Use the Intel Mac pool for native PR checks to avoid ARM capacity delays.
-# Main and release builds continue to exercise Apple Silicon.
+# macOS-only: Windows jobs were removed with the Windows port.
 
 on:
   pull_request:
@@ -114,6 +113,8 @@ jobs:
       - name: Run Biome
         run: bunx biome check . --config-path=./biome.json
 
+  # Clippy, Rust Test and WebKit use Intel Macs on PRs to avoid ARM queue
+  # delays. Main and release builds continue to exercise Apple Silicon.
   clippy:
     name: Clippy
     needs: changes
