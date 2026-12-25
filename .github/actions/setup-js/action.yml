@@ -37,9 +37,9 @@ runs:
           ~/.bun/install/cache
           node_modules
           sidecar/node_modules
-        key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock', 'sidecar/bun.lock', '.github/actions/setup-js/action.yml') }}
+        key: bun-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'sidecar/bun.lock', '.github/actions/setup-js/action.yml') }}
         restore-keys: |
-          bun-install-${{ runner.os }}-
+          bun-install-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install dependencies
       shell: bash

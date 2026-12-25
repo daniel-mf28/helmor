@@ -10,7 +10,8 @@ name: CI
 # cross-cutting tooling change force-runs the full suite and can never
 # silently skip a lane. paths-filter flattens nested anchor lists.
 #
-# macOS-only: Windows jobs were removed with the Windows port.
+# Use the Intel Mac pool for native PR checks to avoid ARM capacity delays.
+# Main and release builds continue to exercise Apple Silicon.
 
 on:
   pull_request:
@@ -117,7 +118,7 @@ jobs:
     name: Clippy
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -197,7 +198,7 @@ jobs:
     name: Rust Test
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -209,12 +210,11 @@ jobs:
       - name: Setup Rust Tauri
         uses: ./.github/actions/setup-rust-tauri
 
-      # rust-test stages for the host arch (macos-latest is arm64) — `bun run
-      # build` below has no TAURI_TARGET_TRIPLE, so it downloads aarch64 archives.
+      # Vendor staging defaults to the runner's host architecture.
       - name: Cache bundle archives
         uses: ./.github/actions/cache-bundle-archives
         with:
-          target-triple: aarch64-apple-darwin
+          target-triple: ${{ runner.arch == 'X64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
 
       # Stage the sidecar vendor tree, but NOT the release helmor-cli. The crate
       # compile needs `sidecar/dist/vendor/` (a Tauri bundle resource) to exist;
@@ -239,7 +239,7 @@ jobs:
     name: E2E Test
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -256,9 +256,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            playwright-${{ runner.os }}-
+            playwright-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Playwright WebKit
         shell: bash
