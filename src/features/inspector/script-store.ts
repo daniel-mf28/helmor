@@ -180,6 +180,16 @@ function key(
 	return `${workspaceId}:${scriptType}`;
 }
 
+/** Release replay buffers after a successful archive or deletion. A running
+ * script still needs its event handler and stop controls until it exits. */
+export function releaseFinishedScripts(workspaceId: string) {
+	for (const [id, entry] of entries) {
+		if (id.startsWith(`${workspaceId}:`) && entry.status === "exited") {
+			entries.delete(id);
+		}
+	}
+}
+
 export function getScriptState(
 	workspaceId: string,
 	scriptType: ScriptKind | string,

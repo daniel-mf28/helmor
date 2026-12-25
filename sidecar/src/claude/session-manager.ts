@@ -46,6 +46,7 @@ import {
 	parseTitleAndBranchWithDiagnostics,
 	TITLE_GENERATION_TIMEOUT_MS,
 } from "../title.js";
+import { BackgroundTaskMembership } from "./background-membership.js";
 import { claudeConfigDirEnv, expandClaudeConfigDir } from "./config-dir.js";
 import { loadProjectMcpServers } from "./project-mcp.js";
 import { isStaleResumeNotificationResult } from "./stale-resume-result.js";
@@ -738,7 +739,8 @@ export class ClaudeSessionManager implements SessionManager {
 		// `completed` while any are still pending would `q.close()` the
 		// claude-code subprocess and kill them before they notify, so we keep
 		// draining the SAME query until they all settle (see deferral below).
-		const pendingBgTasks = new Map<string, PendingBgTask>();
+		const bgMembership = new BackgroundTaskMembership();
+		const pendingBgTasks = bgMembership.pending;
 		let bgDrainTimer: ReturnType<typeof setTimeout> | null = null;
 		let bgDrainTimedOut = false;
 		let continuationGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -959,40 +961,12 @@ export class ClaudeSessionManager implements SessionManager {
 					}
 					continue;
 				}
-				// Track in-flight background tasks (run_in_background subagents /
-				// Bash) by task_id: `task_started` opens one, `task_notification`
-				// settles it. These system events still pass through below.
+				// Track live background tasks (run_in_background subagents / Bash):
+				// the `background_tasks_changed` level set when the CLI sends it,
+				// else the older task_started/task_notification/task_updated edges.
 				if (message.type === "system") {
-					const subtype = (message as { subtype?: string }).subtype;
-					const taskId = (message as { task_id?: string }).task_id;
-					const toolUseId = (message as { tool_use_id?: string }).tool_use_id;
-					if (taskId) {
-						if (subtype === "task_started") {
-							clearContinuationGraceTimer();
-							pendingBgTasks.set(taskId, {
-								taskId,
-								toolUseId,
-								taskType: (message as { task_type?: string }).task_type,
-								description: (message as { description?: string }).description,
-								startedAt: Date.now(),
-							});
-						} else if (subtype === "task_notification") {
-							pendingBgTasks.delete(taskId);
-						} else if (subtype === "task_updated") {
-							const pending = pendingBgTasks.get(taskId);
-							const status = terminalTaskUpdateStatus(message);
-							if (pending && status) {
-								pending.terminalStatus = status;
-								pendingBgTasks.delete(taskId);
-							}
-						}
-					} else if (subtype === "task_notification" && toolUseId) {
-						for (const [pendingTaskId, pending] of pendingBgTasks) {
-							if (pending.toolUseId === toolUseId) {
-								pendingBgTasks.delete(pendingTaskId);
-								break;
-							}
-						}
+					if (bgMembership.apply(message) === "added") {
+						clearContinuationGraceTimer();
 					}
 					// Last pending task settled while a `completed` sits deferred:
 					// keep draining (the CLI re-invokes the agent to synthesize and
@@ -1036,6 +1010,9 @@ export class ClaudeSessionManager implements SessionManager {
 					passthroughTerminalResult(message);
 					return;
 				}
+				// Internal membership bookkeeping — never surfaced as transcript
+				// text ("System: background_tasks_changed").
+				if (BackgroundTaskMembership.isInternalEvent(message)) continue;
 				// AskUserQuestion tool_use blocks pass through INTACT — the Rust
 				// adapter renders them as the persistent Q&A card (and merges
 				// the tool_result answers into it), so stripping them here
@@ -1616,15 +1593,6 @@ function isCompletedResult(message: SDKMessage): boolean {
 	);
 }
 
-interface PendingBgTask {
-	taskId: string;
-	toolUseId?: string;
-	taskType?: string;
-	description?: string;
-	startedAt: number;
-	terminalStatus?: string;
-}
-
 function backgroundTaskDrainTimeoutMs(): number {
 	const raw = process.env[BACKGROUND_TASK_DRAIN_TIMEOUT_ENV];
 	if (raw) {
@@ -1645,23 +1613,6 @@ function backgroundTaskContinuationGraceMs(): number {
 		}
 	}
 	return BACKGROUND_TASK_CONTINUATION_GRACE_MS;
-}
-
-function terminalTaskUpdateStatus(message: SDKMessage): string | null {
-	const status = (message as { patch?: { status?: unknown } }).patch?.status;
-	if (typeof status !== "string") return null;
-	return isTerminalTaskStatus(status) ? status : null;
-}
-
-function isTerminalTaskStatus(status: string): boolean {
-	return (
-		status === "completed" ||
-		status === "failed" ||
-		status === "cancelled" ||
-		status === "killed" ||
-		status === "canceled" ||
-		status === "errored"
-	);
 }
 
 /** Terminal result — success OR error. Both shapes carry

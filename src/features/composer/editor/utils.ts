@@ -14,6 +14,7 @@ import type { ComposerCustomTag } from "@/lib/composer-insert";
 import { $isCustomTagBadgeNode } from "./custom-tag-badge-node";
 import { $isFileBadgeNode } from "./file-badge-node";
 import { $isImageBadgeNode } from "./image-badge-node";
+import { $isPendingImageNode } from "./pending-image-node";
 import { $isTerminalDirectiveNode } from "./terminal-directive-node";
 
 export function $extractComposerContent(): {
@@ -83,4 +84,16 @@ export function $extractComposerContent(): {
 		files: [...new Set(files)],
 		customTags,
 	};
+}
+
+/** True while any pasted image is still being saved (placeholder present). */
+export function $hasPendingImages(): boolean {
+	for (const paragraph of $getRoot().getChildren()) {
+		if ($isPendingImageNode(paragraph)) return true;
+		if (!$isElementNode(paragraph)) continue;
+		for (const child of paragraph.getChildren()) {
+			if ($isPendingImageNode(child)) return true;
+		}
+	}
+	return false;
 }

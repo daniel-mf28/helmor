@@ -140,6 +140,9 @@ export class CodexAppServer {
 	private stopping = false;
 	/** Active request ID for logging context. */
 	private activeRequestId = "(init)";
+	/** Wall-clock ms of the last stdout line (any message). Idle release
+	 *  uses it to catch work Helmor isn't tracking (e.g. goal turns). */
+	private lastActivity = Date.now();
 
 	private onNotification: OnNotification;
 	private onRequest: OnRequest;
@@ -244,6 +247,16 @@ export class CodexAppServer {
 		return this.child.killed;
 	}
 
+	/** Wall-clock ms of the most recent stdout line from the child. */
+	get lastActivityAt(): number {
+		return this.lastActivity;
+	}
+
+	/** Requests sent to the child that are still awaiting a response. */
+	get pendingRequestCount(): number {
+		return this.pending.size;
+	}
+
 	// -- Private -------------------------------------------------------------
 
 	private writeMessage(message: unknown): void {
@@ -256,6 +269,7 @@ export class CodexAppServer {
 	}
 
 	private handleLine(line: string): void {
+		this.lastActivity = Date.now();
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(line);

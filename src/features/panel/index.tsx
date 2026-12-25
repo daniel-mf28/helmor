@@ -1,4 +1,10 @@
 import { memo, type ReactNode, useEffect, useState } from "react";
+import {
+	nextVisitedTerminals,
+	shouldMountTerminalPanel,
+	useExitedTerminalSessionIds,
+	type VisitedTerminal,
+} from "@/features/terminal/terminal-mount-policy";
 import { TerminalSessionPanel } from "@/features/terminal/terminal-session-panel";
 import type {
 	AgentProvider,
@@ -86,26 +92,46 @@ export const WorkspacePanel = memo(function WorkspacePanel({
 		sessionPanes[0] ??
 		null;
 
-	// Terminal panels stay MOUNTED across session switches (CSS-hidden, like
-	// the inspector terminals). Unmount + chunk-replay cannot reproduce a TUI's
-	// incremental ANSI rendering — cursor-relative sequences replayed against a
-	// fresh screen / different size corrupt the layout. Track every terminal
-	// session the user has visited; it unmounts only when its session closes.
+	// LIVE terminal panels stay MOUNTED across session switches (CSS-hidden,
+	// like the inspector terminals). Unmount + chunk-replay cannot reproduce a
+	// TUI's incremental ANSI rendering — cursor-relative sequences replayed
+	// against a fresh screen / different size corrupt the layout. Exited
+	// sessions and visits from other workspaces are released (see
+	// terminal-mount-policy) — their output replays from the store buffer.
 	const visibleTerminalId =
 		selectedSession?.sessionKind === "terminal" ? selectedSession.id : null;
-	const [visitedTerminalIds, setVisitedTerminalIds] = useState<
-		ReadonlySet<string>
-	>(new Set());
+	const currentWorkspaceId = workspace?.id ?? null;
+	const visibleTerminalWorkspaceId = selectedSession?.workspaceId ?? null;
+	const [visitedTerminals, setVisitedTerminals] = useState<
+		readonly VisitedTerminal[]
+	>([]);
 	useEffect(() => {
-		if (!visibleTerminalId) return;
-		setVisitedTerminalIds((prev) =>
-			prev.has(visibleTerminalId) ? prev : new Set(prev).add(visibleTerminalId),
+		setVisitedTerminals((prev) =>
+			nextVisitedTerminals(
+				prev,
+				currentWorkspaceId,
+				visibleTerminalId && visibleTerminalWorkspaceId
+					? {
+							sessionId: visibleTerminalId,
+							workspaceId: visibleTerminalWorkspaceId,
+						}
+					: null,
+			),
 		);
-	}, [visibleTerminalId]);
+	}, [currentWorkspaceId, visibleTerminalId, visibleTerminalWorkspaceId]);
+	const visitedTerminalIds = new Set(
+		visitedTerminals.map((entry) => entry.sessionId),
+	);
+	const exitedTerminalIds = useExitedTerminalSessionIds(currentWorkspaceId);
 	const terminalSessions = sessions.filter(
 		(session) =>
 			session.sessionKind === "terminal" &&
-			(visitedTerminalIds.has(session.id) || session.id === visibleTerminalId),
+			shouldMountTerminalPanel(
+				session.id,
+				visibleTerminalId,
+				visitedTerminalIds,
+				exitedTerminalIds,
+			),
 	);
 
 	useEffect(() => {

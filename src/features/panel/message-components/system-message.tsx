@@ -146,6 +146,22 @@ function SystemText({ text }: { text: string }) {
 
 // --- ChatSystemMessage ---
 
+// Internal SDK bookkeeping events that the backend's generic fallback labels
+// as "System: <subtype>". Their content already surfaces elsewhere (e.g. the
+// composer task panel), so the raw label is noise in the thread — including
+// in historical sessions persisted before the backend filtered them.
+const HIDDEN_SYSTEM_LABELS: ReadonlySet<string> = new Set([
+	"System: background_tasks_changed",
+]);
+
+export function isHiddenSystemText(text: string) {
+	return HIDDEN_SYSTEM_LABELS.has(text.trim());
+}
+
+function isHiddenSystemPart(part: MessagePart) {
+	return isTextPart(part) && isHiddenSystemText(part.text);
+}
+
 function MessageTimestamp({ createdAt }: { createdAt?: string }) {
 	if (!createdAt) return null;
 	const date = new Date(createdAt);
@@ -177,7 +193,9 @@ export function ChatSystemMessage({
 	message: RenderedMessage;
 	previousAssistantMessage?: RenderedMessage | null;
 }) {
-	const parts = message.content as MessagePart[];
+	const allParts = message.content as MessagePart[];
+	const parts = allParts.filter((part) => !isHiddenSystemPart(part));
+	if (parts.length === 0) return null;
 	const copyTarget =
 		previousAssistantMessage?.role === "assistant"
 			? previousAssistantMessage
