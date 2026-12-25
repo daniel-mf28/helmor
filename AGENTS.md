@@ -37,7 +37,7 @@ Tests are **three targets** — `bun run test` runs all three (frontend -> sidec
 bun run test                 # All three suites
 bun run test:frontend        # vitest run (jsdom, @testing-library/react)
 bun run test:sidecar         # cd sidecar && bun test
-bun run test:rust            # cd src-tauri && cargo test
+bun run test:rust            # cd src-tauri && cargo nextest run  (~3x faster than plain `cargo test`: TEST_ENV_LOCK serializes unit tests in one process)
 bun run test:rust:update-snapshots    # INSTA_UPDATE=always
 bun run test:watch           # vitest watch (frontend only)
 ```
@@ -151,7 +151,7 @@ When a snapshot drifts: look at the diff first. Only accept after confirming the
 - **Rich text input**: Lexical in `src/features/composer/editor/`.
 - **File editor**: Monaco, lazy via `src/lib/monaco-runtime.ts`.
 - **Linting**: Biome (tab indent). `lint-staged` enforces on pre-commit.
-- **Testing**: Vitest + jsdom (frontend), `bun test` (sidecar), cargo test + insta (Rust). Tests co-located with source.
+- **Testing**: Vitest + jsdom (frontend), `bun test` (sidecar), cargo nextest + insta (Rust; use `cargo nextest run`, not `cargo test`, except for doctests). Tests co-located with source.
 - **Changesets**: A `.changeset/*.md` body uses the smallest shape that fits — a single prose sentence (default for simple patch-level changes) or a prose summary line followed by `- ` sub-items (only when ≥2 distinct user-visible changes are worth enumerating). Never start the body with `- `. See the `helmor-release` skill for full format and rationale.
 - **Data dir**: `~/helmor/` (release) or `~/helmor-dev/` (debug). Override: `HELMOR_DATA_DIR`.
 - **macOS chrome**: Overlay title bar, traffic lights at (16, 24). Drag via `data-tauri-drag-region`.

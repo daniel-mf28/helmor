@@ -58,7 +58,7 @@ bun run typecheck
 (cd sidecar && bun test)
 bun x vitest run
 (cd sidecar && bun run build)     # verifies the new SHA256; check dist/vendor/codex/codex --version
-(cd src-tauri && cargo test)
+(cd src-tauri && cargo nextest run)   # not `cargo test`: ~3x slower here, see AGENTS.md
 bun run lint
 ```
 
