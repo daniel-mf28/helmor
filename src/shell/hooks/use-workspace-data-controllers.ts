@@ -25,6 +25,7 @@ import { useReadStateController } from "@/shell/controllers/use-read-state-contr
 import type { SelectionActions } from "@/shell/controllers/use-selection-controller";
 import { useEditorEditMode } from "@/shell/hooks/use-editor-edit-mode";
 import { useSessionRunStates } from "@/shell/hooks/use-session-run-states";
+import { useSessionThreadEviction } from "@/shell/hooks/use-session-thread-eviction";
 import { useSettingsOpenHandlers } from "@/shell/hooks/use-settings-open-handlers";
 import { useWorkspaceForgeData } from "@/shell/hooks/use-workspace-forge-data";
 import { useWorkspaceLinkActions } from "@/shell/hooks/use-workspace-link-actions";
@@ -83,6 +84,13 @@ export function useWorkspaceDataControllers({
 		effectiveStoppableSessionIds,
 		effectiveBusyWorkspaceIds,
 	} = useSessionRunStates(pendingCreatedWorkspaceSubmit);
+	// Bound retained conversation threads: drop idle, non-running threads
+	// beyond a small warm set (refetched from the DB on revisit).
+	useSessionThreadEviction({
+		queryClient,
+		displayedSessionId,
+		busySessionIds: effectiveBusySessionIds,
+	});
 	const notify = useOsNotifications(appSettings);
 	const { state: readState, actions: readStateActions } =
 		useReadStateController({

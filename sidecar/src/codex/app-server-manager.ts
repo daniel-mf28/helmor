@@ -40,10 +40,17 @@ import {
 } from "../title.js";
 import {
 	CodexAppServer,
+	type CodexAppServerOptions,
 	type JsonRpcNotification,
 	type JsonRpcRequest,
 } from "./app-server.js";
 import { ensureCodexGoalsFeatureEnabled } from "./config.js";
+import {
+	IdleTimers,
+	idleReleaseBlocker,
+	isGoalPresent,
+	resolveIdleReleaseMs,
+} from "./idle-release.js";
 import { SubAgentTracker } from "./subagent-tracker.js";
 
 /**
@@ -342,6 +349,10 @@ interface AppServerContext {
 	/** Tracks sub-agent thread metadata (nickname, role) so we can enrich
 	 *  `collabAgentToolCall(spawnAgent)` items before forwarding them. */
 	subAgentTracker: SubAgentTracker;
+	/** Main-thread turns completed on this process (idle-release gate). */
+	completedTurns?: number;
+	/** A Codex goal is set (active or paused) — never idle-release. */
+	goalPresent?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +439,31 @@ export class CodexAppServerManager implements SessionManager {
 	private pendingApprovals = new Map<string, PendingApproval>();
 	private pendingUserInputs = new Map<string, PendingUserInput>();
 	private readonly turns = new ActiveTurnRegistry();
+	/** Idle-release window; 0 disables (see `idle-release.ts`). */
+	private readonly idleReleaseMs: number;
+	private readonly idleTimers: IdleTimers;
+	/** Provider thread ids of sessions whose idle child we released, used as
+	 *  a `resume` fallback so the next turn continues the same thread. */
+	private readonly releasedThreads = new Map<string, string>();
+
+	/** Spawns the per-session app-server; injectable for tests. */
+	private readonly createServer: (
+		opts: CodexAppServerOptions,
+	) => CodexAppServer;
+
+	constructor(
+		opts: {
+			idleReleaseMs?: number;
+			createServer?: (opts: CodexAppServerOptions) => CodexAppServer;
+		} = {},
+	) {
+		this.createServer = opts.createServer ?? ((o) => new CodexAppServer(o));
+		this.idleReleaseMs =
+			opts.idleReleaseMs ?? resolveIdleReleaseMs(process.env);
+		this.idleTimers = new IdleTimers(this.idleReleaseMs, (sessionId) =>
+			this.tryReleaseIdle(sessionId),
+		);
+	}
 
 	/** Called by index.ts when frontend responds to a permission prompt. */
 	resolvePermission(permissionId: string, behavior: "allow" | "deny"): void {
@@ -549,6 +585,7 @@ export class CodexAppServerManager implements SessionManager {
 		this.turns.begin(sessionId, requestId, emitter, () =>
 			this.tearDownTurn(sessionId),
 		);
+		this.idleTimers.cancel(sessionId);
 		const workDir = cwd ?? process.cwd();
 		const effectiveFastMode =
 			fastMode === true && modelSupportsFastMode("codex", model);
@@ -569,7 +606,10 @@ export class CodexAppServerManager implements SessionManager {
 		// Codex reads its config once at startup, so the pre-flight runs
 		// before `ensureContext` and recycles any stale process.
 		const goalCommand = parseGoalCommand(prompt);
-		let effectiveResume = resume;
+		// On-demand resume: if we idle-released this session's child, fall
+		// back to its remembered thread when the caller didn't supply one.
+		const releasedThread = this.releasedThreads.get(sessionId);
+		let effectiveResume = resume ?? releasedThread;
 		if (goalCommand) {
 			effectiveResume = await this.ensureCodexGoalsReady(
 				sessionId,
@@ -589,7 +629,10 @@ export class CodexAppServerManager implements SessionManager {
 			permissionMode,
 			effectiveFastMode,
 			codexProvider,
-		);
+		).catch((error) => {
+			this.turns.end(sessionId, requestId);
+			throw error;
+		});
 		// Stop pressed during startup — `requestStop` already emitted `aborted`.
 		// Kill the freshly-started server and bail instead of running the turn.
 		if (this.turns.isAbortRequested(sessionId)) {
@@ -598,8 +641,17 @@ export class CodexAppServerManager implements SessionManager {
 			this.turns.end(sessionId, requestId);
 			return;
 		}
+		if (releasedThread !== undefined) {
+			this.releasedThreads.delete(sessionId);
+			logger.info("Resumed idle-released Codex session", {
+				sessionId,
+				providerThreadId: ctx.providerThreadId ?? "(none)",
+				releasedThread,
+			});
+		}
 		// Codex usage notifications do not include a model id.
 		if (model) ctx.lastSentModel = model;
+		if (goalCommand) ctx.goalPresent = true;
 
 		// Codex, unlike Claude, has no `additionalDirectoriesForClaudeMd`
 		// equivalent — `sandboxPolicy.writableRoots` only grants write
@@ -772,6 +824,7 @@ export class CodexAppServerManager implements SessionManager {
 				// off (we send a null goal in the same event type).
 				if (n.method === "thread/goal/updated") {
 					const goal = deepGet(n.params, "goal");
+					ctx.goalPresent = isGoalPresent(goal);
 					if (goal && typeof goal === "object") {
 						emitter.codexGoalUpdated(
 							requestId,
@@ -781,6 +834,7 @@ export class CodexAppServerManager implements SessionManager {
 					}
 				}
 				if (n.method === "thread/goal/cleared") {
+					ctx.goalPresent = false;
 					emitter.codexGoalUpdated(requestId, sessionId, null);
 				}
 
@@ -812,6 +866,7 @@ export class CodexAppServerManager implements SessionManager {
 					// Only resolve if this is our active turn (not a child/collab turn)
 					if (!ctx.activeTurnId || completedTurnId === ctx.activeTurnId) {
 						ctx.activeTurnId = null;
+						ctx.completedTurns = (ctx.completedTurns ?? 0) + 1;
 						// Clean up any pending user inputs for this session
 						for (const [id, p] of this.pendingUserInputs) {
 							if (p.sessionId === sessionId) this.pendingUserInputs.delete(id);
@@ -1067,6 +1122,15 @@ export class CodexAppServerManager implements SessionManager {
 				ctx.activeRequestId = null;
 				ctx.activeEmitter = null;
 				ctx.lastRetryNotice = null;
+			}
+			// Arm idle release only for the context still registered (a
+			// Stop/exit already removed it) and only once no newer turn
+			// re-claimed the session.
+			if (
+				this.sessions.get(sessionId) === ctx &&
+				!this.turns.activeSessionIds().includes(sessionId)
+			) {
+				this.idleTimers.schedule(sessionId);
 			}
 		});
 	}
@@ -1571,6 +1635,73 @@ export class CodexAppServerManager implements SessionManager {
 		this.sessions.clear();
 		this.pendingApprovals.clear();
 		this.pendingUserInputs.clear();
+		this.idleTimers.clear();
+		this.releasedThreads.clear();
+	}
+
+	// ── Idle release ─────────────────────────────────────────────────────
+
+	/**
+	 * Idle-timer callback. Kills the session's Codex child only when
+	 * `idleReleaseBlocker` finds no reason to keep it; otherwise re-arms
+	 * (for recent activity, just for the remaining quiet window). The next
+	 * `sendMessage` re-spawns and `thread/resume`s the remembered thread.
+	 * Returns whether the child was released (exposed for tests).
+	 */
+	tryReleaseIdle(sessionId: string): boolean {
+		const ctx = this.sessions.get(sessionId);
+		if (!ctx) return false;
+		if (!this.idleTimers.enabled) return false;
+		const server = ctx.server;
+		const msSinceActivity = Date.now() - server.lastActivityAt;
+		let pendingUserPrompts = 0;
+		for (const p of this.pendingApprovals.values()) {
+			if (p.sessionId === sessionId) pendingUserPrompts++;
+		}
+		for (const p of this.pendingUserInputs.values()) {
+			if (p.sessionId === sessionId) pendingUserPrompts++;
+		}
+		const blocker = idleReleaseBlocker(
+			{
+				hasRegisteredTurn: this.turns.activeSessionIds().includes(sessionId),
+				hasTurnPromise: ctx.turnResolve !== null || ctx.turnReject !== null,
+				activeTurnId: ctx.activeTurnId,
+				activeRequestId: ctx.activeRequestId,
+				steerInFlight: ctx.notificationGate !== null,
+				pendingUserPrompts,
+				pendingRpcs: server.pendingRequestCount,
+				providerThreadId: ctx.providerThreadId,
+				completedTurns: ctx.completedTurns ?? 0,
+				goalPresent: ctx.goalPresent === true,
+				subAgentThreads: ctx.subAgentTracker.allThreadIds().length,
+				serverKilled: server.killed,
+				msSinceActivity,
+			},
+			this.idleReleaseMs,
+		);
+		if (blocker === "already-gone") return false;
+		if (blocker !== null) {
+			logger.debug("Codex idle release deferred", { sessionId, blocker });
+			this.idleTimers.schedule(
+				sessionId,
+				blocker === "recent-activity"
+					? this.idleReleaseMs - msSinceActivity
+					: this.idleReleaseMs,
+			);
+			return false;
+		}
+
+		const threadId = ctx.providerThreadId as string;
+		logger.info("Releasing idle Codex app-server", {
+			sessionId,
+			providerThreadId: threadId,
+			idleMs: msSinceActivity,
+		});
+		this.releasedThreads.set(sessionId, threadId);
+		this.sessions.delete(sessionId);
+		this.clearPendingSessionState(sessionId);
+		ctx.server.kill();
+		return true;
 	}
 
 	private clearPendingSessionState(sessionId: string): void {
@@ -1675,7 +1806,7 @@ export class CodexAppServerManager implements SessionManager {
 		// has been populated.
 		const ctxRef: { current: AppServerContext | null } = { current: null };
 
-		const server = new CodexAppServer({
+		const server = this.createServer({
 			binaryPath: CODEX_BIN_PATH,
 			cwd,
 			onNotification: () => {},
@@ -1735,7 +1866,11 @@ export class CodexAppServerManager implements SessionManager {
 				threadId = (deepGet(response, "thread", "id") as string) ?? resume;
 				logger.info(`Resumed Codex thread`, { threadId });
 			} catch (err) {
-				if (isRecoverableResumeError(err)) {
+				// A worker released to save RAM must retain the conversation on retry.
+				if (
+					this.releasedThreads.get(sessionId) !== resume &&
+					isRecoverableResumeError(err)
+				) {
 					logger.debug(
 						`thread/resume failed (recoverable), falling back to thread/start: ${err instanceof Error ? err.message : String(err)}`,
 					);

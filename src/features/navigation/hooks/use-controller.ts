@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { releaseFinishedScripts } from "@/features/inspector/script-store";
 import { closeAllTerminalsForWorkspace } from "@/features/inspector/terminal-store";
 import {
 	type AddRepositoryResponse,
@@ -360,6 +361,7 @@ export function useWorkspacesSidebarController({
 			if (disposed) {
 				return;
 			}
+			releaseFinishedScripts(payload.workspaceId);
 			// Auto-archive bypasses the optimistic pendingArchives flow, so the
 			// regular gate.end -> reconcile path is a no-op for it. Trigger the
 			// sidebar reconcile ourselves; otherwise the row stays in its
@@ -1336,6 +1338,7 @@ export function useWorkspacesSidebarController({
 
 			const releaseSidebar = holdSidebarMutation(queryClient);
 			void permanentlyDeleteWorkspace(workspaceId)
+				.then(() => releaseFinishedScripts(workspaceId))
 				.catch((error) => {
 					queryClient.setQueryData(
 						helmorQueryKeys.workspaceGroups,

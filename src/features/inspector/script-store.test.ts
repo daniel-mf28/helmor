@@ -33,6 +33,7 @@ const {
 	attach,
 	effectiveScriptUrls,
 	getScriptState,
+	releaseFinishedScripts,
 	startScript,
 	stopScript,
 	TRUNCATION_NOTICE,
@@ -270,4 +271,17 @@ describe("script-store URL detection", () => {
 
 		expect(seen.at(-1)).toEqual(["https://achernar.localhost"]);
 	});
+});
+
+it("releases finished output only for the archived workspace", () => {
+	const emit = startAndCapture();
+	emit({ type: "stdout", data: "done" });
+	emit({ type: "exited", code: 0 });
+	startAndCapture("ws10")({ type: "exited", code: 0 });
+	apiMocks.executeRepoScript.mockResolvedValueOnce(undefined);
+	startScript("repo1", "setup", "ws1");
+	releaseFinishedScripts("ws1");
+	expect(getScriptState("ws1", "run")).toBeNull();
+	expect(getScriptState("ws10", "run")?.status).toBe("exited");
+	expect(getScriptState("ws1", "setup")?.status).toBe("running");
 });
