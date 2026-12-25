@@ -1,12 +1,24 @@
 {
 	"scripts": {
-		"setup": "cp \"$HELMOR_ROOT_PATH/.env.local\" \"$HELMOR_WORKSPACE_PATH/.env.local\"\ncp -r \"$HELMOR_ROOT_PATH/sidecar/dist\" \"$HELMOR_WORKSPACE_PATH/sidecar/dist\"\nbun install",
+		"setup": "if [ -f \"$HELMOR_ROOT_PATH/.env.local\" ] && [ ! -e \"$HELMOR_WORKSPACE_PATH/.env.local\" ]; then cp \"$HELMOR_ROOT_PATH/.env.local\" \"$HELMOR_WORKSPACE_PATH/.env.local\"; fi",
 		"run": [
 			{
 				"name": "Default",
 				"command": "bun run dev",
 				"stopCommand": "",
 				"mode": "non-concurrent"
+			},
+			{
+				"name": "Workspace RAM and disk usage",
+				"command": "python3 scripts/fork/worktree_usage.py",
+				"stopCommand": "",
+				"mode": "concurrent"
+			},
+			{
+				"name": "Clear Rust incremental cache",
+				"command": "python3 scripts/fork/worktree_usage.py --clear-incremental",
+				"stopCommand": "",
+				"mode": "concurrent"
 			}
 		]
 	}
