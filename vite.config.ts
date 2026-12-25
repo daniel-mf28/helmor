@@ -95,6 +95,13 @@ export default defineConfig(async () => ({
 		// load. Retry twice in CI so a single scheduling hiccup does not
 		// fail the whole run; local dev stays strict.
 		retry: process.env.CI ? 2 : 0,
+		// Locally, cap workers at half the cores. Each jsdom worker is
+		// ~150-250 MB, and several agent worktrees often test/build at the
+		// same time on one Mac. Measured on a loaded 10-core machine: 153 s /
+		// 3.1 GB peak at 50% vs 210 s / 4.4 GB with Vitest's default
+		// (cores - 1). CI keeps the default; it runs on dedicated runners.
+		// Override with `--maxWorkers=N` when the machine is idle.
+		maxWorkers: process.env.CI ? undefined : "50%",
 		// Sidecar tests are written for `bun:test`, not vitest. Exclude them
 		// so `bun run test:frontend` doesn't trip on `import ... from "bun:test"`.
 		// Same for the Rust + fixtures trees which contain no TS tests.
