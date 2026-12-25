@@ -80,6 +80,12 @@ release compile instead of two, no DMG step, and about 2 GB less disk per worktr
 Verify the bundle before installing: `strings` the binary for the new model ids,
 and run `Contents/Resources/vendor/codex/codex --version`. Ad-hoc signature with
 "code has no resources" from `codesign -v` is normal for these local builds.
+The helper binaries must verify cleanly, though: `codesign --verify --strict
+Contents/MacOS/helmor-sidecar` (and `helmor-cli`). An invalid sidecar signature
+makes macOS kill it at launch ("Invalid Page") and Helmor shows a sidecar
+error. `sidecar/scripts/build.ts` re-signs the sidecar ad hoc after every Bun
+compile, and `install-local-app.sh` refuses to install a bundle whose helpers
+fail this check.
 
 ## 5. Install: the part that went wrong before
 
