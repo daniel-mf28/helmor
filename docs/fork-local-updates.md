@@ -65,8 +65,17 @@ bun run lint
 ## 4. Build
 
 ```bash
-bun run tauri build    # ~5-10 min; output in src-tauri/target/release/bundle/macos/Helmor.app
+bun run tauri:build:local   # output in src-tauri/target/<host-triple>/release/bundle/macos/Helmor.app
 ```
+
+Use `tauri:build:local`, not plain `bun run tauri build`, for local installs. The
+`beforeBuildCommand` (`scripts/prepare-sidecar.mjs`) compiles `helmor-cli` in
+release with an explicit `--target <triple>`, into `target/<triple>/release`.
+Plain `tauri build` has no `--target`, so it compiles the whole crate in release
+a second time, into `target/release`, and it also builds a DMG that the installer
+never uses. `tauri:build:local` passes the host triple, which makes both steps
+share one build directory, and it bundles only the `.app`. The result is one
+release compile instead of two, no DMG step, and about 2 GB less disk per worktree.
 
 Verify the bundle before installing: `strings` the binary for the new model ids,
 and run `Contents/Resources/vendor/codex/codex --version`. Ad-hoc signature with
