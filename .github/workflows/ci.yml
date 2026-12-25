@@ -101,7 +101,7 @@ jobs:
     name: Biome
     needs: changes
     if: needs.changes.outputs.biome == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -109,6 +109,8 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run Biome
         run: bunx biome check . --config-path=./biome.json
@@ -149,7 +151,7 @@ jobs:
     name: Typecheck
     needs: changes
     if: needs.changes.outputs.typecheck == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -157,6 +159,8 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run typecheck
         run: bun run typecheck
@@ -189,7 +193,7 @@ jobs:
     name: Sidecar Test
     needs: changes
     if: needs.changes.outputs.sidecar == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -197,6 +201,8 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run sidecar tests
         shell: bash
@@ -297,7 +303,7 @@ jobs:
     name: App Build
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -305,6 +311,8 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run app build
         run: bun run build
@@ -313,7 +321,7 @@ jobs:
     name: Storybook Build
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -321,6 +329,8 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          install-sccache: "false"
 
       - name: Run Storybook build
         run: bun run build-storybook
