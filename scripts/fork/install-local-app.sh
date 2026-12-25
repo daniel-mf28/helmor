@@ -46,7 +46,26 @@ DONE="$STATE/install.done"
 PROC="$DEST/Contents/MacOS/helmor"
 WAIT_SECONDS=3600
 
+# Every helper binary must carry a valid signature, or macOS kills it at launch
+# ("Invalid Page") and Helmor shows a sidecar error. A cross-compiled Bun
+# sidecar once shipped with a stale linker signature this way. The main
+# `helmor` binary is skipped: its ad-hoc "code has no resources" warning is
+# normal for local builds.
+verify_helper_signatures() {
+	local bin
+	for bin in "$SRC"/Contents/MacOS/helmor-sidecar "$SRC"/Contents/MacOS/helmor-cli; do
+		[ -e "$bin" ] || continue
+		if ! codesign --verify --strict "$bin" 2>/dev/null; then
+			echo "FATAL: invalid code signature on $bin; refusing to install (nothing changed)"
+			return 1
+		fi
+	done
+	return 0
+}
+
 if [ "${1:-}" = "--detach" ]; then
+	[ -d "$SRC" ] || { echo "FATAL: new build missing at $SRC"; exit 1; }
+	verify_helper_signatures || exit 1
 	mkdir -p "$STATE"
 	rm -f "$DONE"
 	python3 - "$0" <<'EOF'
@@ -80,6 +99,7 @@ mkdir "$LOCK" 2>/dev/null || { echo "another installer holds the lock; exiting";
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
 [ -d "$SRC" ] || { echo "FATAL: new build missing at $SRC"; exit 1; }
+verify_helper_signatures || exit 1
 running || { echo "FATAL: Helmor is not running at start; refusing (detection may be broken)"; exit 1; }
 echo "Helmor running; waiting for Daniel to quit it"
 
