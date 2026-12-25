@@ -83,6 +83,46 @@ export function extractTaskStatesFromMessages(
 	return Array.from(tasksById.values());
 }
 
+const LIVE_ONLY_STATUSES: ReadonlySet<TaskState["status"]> = new Set([
+	"pending",
+	"running",
+	"paused",
+]);
+
+/**
+ * Merge historical task states (re-derived from the persisted thread) with
+ * the live streaming snapshot. The live snapshot is the only authority on
+ * whether a task is still in flight: it is replaced on every
+ * `taskStateUpdate` and cleared when the turn ends. A historical
+ * pending/running/paused state that the live snapshot does not vouch for is
+ * therefore a stale mid-turn snapshot (e.g. an idle chat still showing
+ * "49/59 Running") and is dropped. Terminal history (completed / failed /
+ * cancelled / killed) is always kept, and live states win over — while
+ * grafting onto — their historical tool part (command / prompt / output).
+ */
+export function mergeBackgroundTasks(
+	historicalTasks: readonly BackgroundTask[],
+	activeTasks: readonly TaskState[],
+): BackgroundTask[] {
+	const liveIds = new Set(activeTasks.map((state) => state.id));
+	const byId = new Map<string, BackgroundTask>();
+	for (const task of historicalTasks) {
+		if (
+			LIVE_ONLY_STATUSES.has(task.state.status) &&
+			!liveIds.has(task.state.id)
+		) {
+			continue;
+		}
+		byId.set(task.state.id, task);
+	}
+	for (const state of activeTasks) {
+		const tool =
+			historicalTasks.find((task) => task.state.id === state.id)?.tool ?? null;
+		byId.set(state.id, { state, tool });
+	}
+	return Array.from(byId.values());
+}
+
 function useInspectorTerminalFallbacks(
 	workspaceId: string | null | undefined,
 	enabled: boolean,
@@ -183,19 +223,10 @@ export function useBackgroundTasks({
 		() => extractTaskStatesFromMessages(messages ?? []),
 		[messages],
 	);
-	const tasks = useMemo(() => {
-		// Merge: live states win over their historical snapshots, but historical
-		// tasks from earlier turns stay listed alongside the current turn's. The
-		// tool part (command/prompt/output) only exists on the historical side,
-		// so live states graft onto it when both are present.
-		if (activeTasks.length === 0) return historicalTasks;
-		const byId = new Map<string, BackgroundTask>();
-		for (const task of historicalTasks) byId.set(task.state.id, task);
-		for (const state of activeTasks) {
-			byId.set(state.id, { state, tool: byId.get(state.id)?.tool ?? null });
-		}
-		return Array.from(byId.values());
-	}, [activeTasks, historicalTasks]);
+	const tasks = useMemo(
+		() => mergeBackgroundTasks(historicalTasks, activeTasks),
+		[activeTasks, historicalTasks],
+	);
 	const fallbackEnabled = tasks.length === 0;
 	const inspectorTerminalFallbacks = useInspectorTerminalFallbacks(
 		workspaceId,
