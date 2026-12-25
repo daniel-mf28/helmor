@@ -125,6 +125,9 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          # Staging below installs the sidecar from its own lockfile.
+          install-dependencies: "false"
 
       - name: Setup Rust Tauri
         uses: ./.github/actions/setup-rust-tauri
@@ -211,6 +214,9 @@ jobs:
 
       - name: Setup JS toolchain
         uses: ./.github/actions/setup-js
+        with:
+          # Staging below installs the sidecar from its own lockfile.
+          install-dependencies: "false"
 
       - name: Setup Rust Tauri
         uses: ./.github/actions/setup-rust-tauri
