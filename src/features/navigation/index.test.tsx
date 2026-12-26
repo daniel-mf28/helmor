@@ -682,6 +682,46 @@ describe("WorkspacesSidebar", () => {
 		).toBeInTheDocument();
 	});
 
+	it("spells out needs-you and finished, and leaves working to the spinner", () => {
+		const rowFor = (n: number, extra: Partial<WorkspaceRow> = {}) => ({
+			...workspaceRow,
+			id: `workspace-${n}`,
+			title: `Workspace ${n}`,
+			hasUnread: false,
+			...extra,
+		});
+		const groups: WorkspaceGroup[] = [
+			{
+				id: "progress",
+				label: "In Progress",
+				tone: "progress",
+				rows: [rowFor(1), rowFor(2), rowFor(3, { hasUnread: true }), rowFor(4)],
+			},
+		];
+
+		render(
+			<TooltipProvider delayDuration={0}>
+				<WorkspacesSidebar
+					groups={groups}
+					archivedRows={[]}
+					selectedWorkspaceId={null}
+					// Workspace 1 is both busy and blocked: "needs you" wins.
+					busyWorkspaceIds={new Set(["workspace-1", "workspace-2"])}
+					interactionRequiredWorkspaceIds={new Set(["workspace-1"])}
+				/>
+			</TooltipProvider>,
+		);
+
+		const signalOf = (name: string) =>
+			screen.getByRole("button", { name }).querySelector("[data-row-signal]")
+				?.textContent ?? null;
+
+		expect(signalOf("Workspace 1")).toBe("needs you");
+		expect(signalOf("Workspace 2")).toBeNull();
+		expect(signalOf("Workspace 3")).toBe("finished");
+		expect(signalOf("Workspace 4")).toBeNull();
+	});
+
 	it("does not auto-expand a collapsed group when groups data refreshes", async () => {
 		const user = userEvent.setup();
 		const groups: WorkspaceGroup[] = [

@@ -14,7 +14,13 @@ export type ColorTheme =
 	| "catppuccin-latte"
 	| "catppuccin-frappe"
 	| "catppuccin-macchiato"
-	| "catppuccin-mocha";
+	| "catppuccin-mocha"
+	| "warm-paper"
+	| "graphite-amber"
+	| "kanagawa"
+	| "gruvbox-soft"
+	| "mocha-noir"
+	| "lilac-ink";
 
 /** Behavior when submitting a message while the agent is still responding.
  *  - `steer`: inject into the active turn (provider-native mid-turn steer).
@@ -396,6 +402,12 @@ export const VALID_COLOR_THEMES: readonly ColorTheme[] = [
 	"catppuccin-frappe",
 	"catppuccin-macchiato",
 	"catppuccin-mocha",
+	"warm-paper",
+	"graphite-amber",
+	"kanagawa",
+	"gruvbox-soft",
+	"mocha-noir",
+	"lilac-ink",
 ];
 
 // Synchronous theme read for flash-free splash boot. The full settings

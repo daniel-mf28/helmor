@@ -8,10 +8,15 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+	type ScriptsTab,
+	SidebarScriptButtons,
+} from "@/features/inspector/sidebar-script-buttons";
 import { WorkspacesSidebarContainer } from "@/features/navigation/container";
 import { SettingsButton } from "@/features/settings/settings-button";
 import { getShortcut } from "@/features/shortcuts/registry";
 import { InlineShortcutDisplay } from "@/features/shortcuts/shortcut-display";
+import { SidebarStats } from "@/features/sidebar-stats";
 import { useI18n } from "@/lib/i18n";
 import type { AppSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -47,6 +52,16 @@ type Props = {
 	onCollapseSidebar: () => void;
 	onOpenSettings: () => void;
 	pushWorkspaceToast: PushWorkspaceToast;
+	/** Run / Setup / Terminal for the selected workspace; null when it has no
+	 *  working directory to run scripts in (start page, chats). */
+	scripts: {
+		workspaceId: string;
+		repoId: string;
+		activeRunActionId: string | null;
+		setupCompletedAt: string | null;
+		onRun: () => void;
+		onShow: (tab: ScriptsTab) => void;
+	} | null;
 };
 
 export function ShellSidebarPane({
@@ -68,8 +83,24 @@ export function ShellSidebarPane({
 	onCollapseSidebar,
 	onOpenSettings,
 	pushWorkspaceToast,
+	scripts,
 }: Props) {
-	const { t } = useI18n();
+	const { t, f } = useI18n();
+	// Footer summary counts. "Needs you" wins over "working" for a workspace
+	// that is both, matching the row marks.
+	const needsYouCount = interactionRequiredWorkspaceIds.size;
+	let workingCount = 0;
+	for (const id of busyWorkspaceIds) {
+		if (!interactionRequiredWorkspaceIds.has(id)) workingCount += 1;
+	}
+	const activitySummary = [
+		workingCount > 0 ? f("sidebarStatsWorking", { count: workingCount }) : null,
+		needsYouCount > 0
+			? f("sidebarStatsNeedsYou", { count: needsYouCount })
+			: null,
+	]
+		.filter(Boolean)
+		.join(" · ");
 	// Read the selected workspace + start flag from the ROUTER (Stage 3b: the
 	// router owns navigation intent). Both come from the same location, so the
 	// `start → null` highlight derivation and the auto-select gate stay mutually
@@ -193,13 +224,27 @@ export function ShellSidebarPane({
 							</TooltipContent>
 						</Tooltip>
 					</div>
-					<div className="flex shrink-0 items-center justify-between px-3 pb-3 pt-1">
-						<div className="flex items-center">
-							<SettingsButton
-								onClick={onOpenSettings}
-								shortcut={getShortcut(appSettings.shortcuts, "settings.open")}
-							/>
-						</div>
+					{scripts ? (
+						<SidebarScriptButtons
+							{...scripts}
+							runShortcut={getShortcut(appSettings.shortcuts, "script.run")}
+							terminalShortcut={getShortcut(
+								appSettings.shortcuts,
+								"inspector.focusTerminal",
+							)}
+						/>
+					) : null}
+					<SidebarStats selectedWorkspaceId={selectedWorkspaceId} />
+					<div className="flex shrink-0 items-center gap-1.5 border-t border-border/60 px-3 pb-2 pt-1.5">
+						<SettingsButton
+							onClick={onOpenSettings}
+							shortcut={getShortcut(appSettings.shortcuts, "settings.open")}
+						/>
+						{activitySummary ? (
+							<span className="truncate text-mini text-muted-foreground">
+								{activitySummary}
+							</span>
+						) : null}
 					</div>
 				</div>
 			</div>

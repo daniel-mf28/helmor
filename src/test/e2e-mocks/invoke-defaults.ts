@@ -14,6 +14,12 @@ export const defaultInvokeHandlers: Record<string, InvokeHandler> = {
 	list_agent_model_sections: () => [],
 	get_add_repository_defaults: () => ({ lastCloneDirectory: null }),
 	get_data_info: () => null,
+	get_storage_stats: () => ({
+		workspaces: [],
+		totalBytes: 0,
+		freeBytes: null,
+		measuredAtMs: 0,
+	}),
 	get_cli_status: () => ({
 		installed: false,
 		installPath: null,

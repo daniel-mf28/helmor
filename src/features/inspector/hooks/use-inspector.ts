@@ -82,7 +82,7 @@ type SectionRefs = {
 function writeBodyHeights(
 	refs: SectionRefs,
 	sizes: DerivedSizes,
-	options: { actionsOpen: boolean; tabsOpen: boolean },
+	options: { actionsOpen: boolean; tabsOpen: boolean; scriptsOnly?: boolean },
 ) {
 	const changes = refs.changes.current;
 	if (changes) {
@@ -95,7 +95,10 @@ function writeBodyHeights(
 			: `${INSPECTOR_SECTION_HEADER_HEIGHT}px`;
 	}
 	const tabsWrapper = refs.tabsWrapper.current;
-	if (tabsWrapper) {
+	if (tabsWrapper && options.scriptsOnly) {
+		// Bottom-drawer mode: the drawer owns the height, tabs just fill it.
+		tabsWrapper.style.height = "100%";
+	} else if (tabsWrapper) {
 		tabsWrapper.style.height = options.tabsOpen
 			? `${INSPECTOR_SECTION_HEADER_HEIGHT + sizes.tabsBody}px`
 			: `${INSPECTOR_SECTION_HEADER_HEIGHT}px`;
@@ -106,6 +109,9 @@ type UseWorkspaceInspectorSidebarArgs = {
 	workspaceRootPath?: string | null;
 	workspaceId: string | null;
 	repoId: string | null;
+	/** Bottom-drawer mode: only the Setup / Run / Terminal tabs are shown, so
+	 * the git-changes query is skipped and the tabs fill their container. */
+	scriptsOnly?: boolean;
 	/** Drives the auto-relocate-to-Run-tab heuristic on workspace switch.
 	 * `null` until the workspace detail query resolves; nothing happens
 	 * while loading. */
@@ -174,6 +180,7 @@ export function useWorkspaceInspectorSidebar({
 	repoId,
 	workspaceState,
 	workspaceActiveRunActionId,
+	scriptsOnly = false,
 }: UseWorkspaceInspectorSidebarArgs) {
 	const [actionsOpen, setActionsOpen] = useState(getInitialActionsOpen);
 	const [tabsOpen, setTabsOpen] = useState(getInitialTabsOpen);
@@ -271,9 +278,9 @@ export function useWorkspaceInspectorSidebar({
 		writeBodyHeights(
 			sectionRefsRef.current,
 			{ changesBody, actionsBody, tabsBody },
-			{ actionsOpen, tabsOpen },
+			{ actionsOpen, tabsOpen, scriptsOnly },
 		);
-	}, [changesBody, actionsBody, tabsBody, actionsOpen, tabsOpen]);
+	}, [changesBody, actionsBody, tabsBody, actionsOpen, tabsOpen, scriptsOnly]);
 
 	useEffect(() => {
 		try {
@@ -388,6 +395,7 @@ export function useWorkspaceInspectorSidebar({
 	// phantom delete, and the inspector's auto-expanded tree stalls the
 	// JS thread for seconds. `Archived` has no worktree at all.
 	const changesQueryEnabled =
+		!scriptsOnly &&
 		!!workspaceRootPath &&
 		workspaceState !== "initializing" &&
 		workspaceState !== "archived";

@@ -19,17 +19,16 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "helmor.workspaceSidebarWidth";
-const INSPECTOR_WIDTH_STORAGE_KEY = "helmor.workspaceInspectorWidth";
 
 // `use-panels.ts` writes inline `style.width` directly on the pane element
 // (not as a CSS custom property) so the per-frame drag work doesn't trigger a
 // WebKit subtree-wide style invalidation. The test reads back the same inline
 // width to confirm React state → inline-style sync via `useLayoutEffect`.
-function getPaneInlineWidth(target: "sidebar" | "inspector"): string {
+function getPaneInlineWidth(target: "sidebar"): string {
 	return getPaneElement(target)?.style.width ?? "";
 }
 
-function getPaneElement(target: "sidebar" | "inspector"): HTMLElement | null {
+function getPaneElement(target: "sidebar"): HTMLElement | null {
 	const pane = document.querySelector(
 		`[data-shell-pane="${target}"]`,
 	) as HTMLElement | null;
@@ -55,7 +54,9 @@ describe("App", () => {
 			name: "Application shell",
 		});
 		const sidebar = screen.getByLabelText("Workspace sidebar");
-		const inspector = screen.getByLabelText("Inspector sidebar");
+		// Conversation mode has no right column: scripts + terminals live in a
+		// bottom drawer that starts closed.
+		const scriptsDrawer = screen.getByLabelText("Scripts and terminal");
 		const panel = screen.getByLabelText("Workspace panel");
 		const dragRegion = screen.getByLabelText("Workspace panel drag region");
 		const viewport = screen.getByLabelText("Workspace viewport");
@@ -63,9 +64,6 @@ describe("App", () => {
 		const input = screen.getByLabelText("Workspace input");
 		const resizeHandle = screen.getByRole("separator", {
 			name: "Resize sidebar",
-		});
-		const inspectorResizeHandle = screen.getByRole("separator", {
-			name: "Resize inspector sidebar",
 		});
 		const doneGroup = screen.getByRole("button", { name: "Done" });
 		const progressGroup = screen.getByRole("button", {
@@ -89,25 +87,40 @@ describe("App", () => {
 		expect(shell).toHaveClass("overflow-hidden");
 		expect(sidebar).toHaveClass("bg-sidebar");
 		expect(sidebar).toHaveClass("overflow-hidden");
-		expect(inspector).toHaveClass("bg-inspector");
-		expect(inspector).toHaveClass("overflow-hidden");
+		expect(scriptsDrawer).toHaveClass("bg-inspector");
+		expect(scriptsDrawer).toHaveClass("overflow-hidden");
+		expect(scriptsDrawer).toHaveAttribute("data-open", "false");
+		expect(scriptsDrawer).toHaveStyle({ height: "0px" });
 		// Width driven by CSS var — assert on the documentElement var, not inline style.
 		expect(getPaneInlineWidth("sidebar")).toBe("336px");
-		expect(getPaneInlineWidth("inspector")).toBe("336px");
-		expect(screen.getByLabelText("Inspector section Git")).toBeInTheDocument();
 		expect(
-			screen.getByLabelText("Inspector section Actions"),
-		).toBeInTheDocument();
+			screen.queryByLabelText("Inspector sidebar"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("separator", { name: "Resize inspector sidebar" }),
+		).not.toBeInTheDocument();
+		// The git changes list and actions are gone from the chat view.
+		expect(
+			screen.queryByLabelText("Inspector section Git"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByLabelText("Inspector section Actions"),
+		).not.toBeInTheDocument();
 		expect(screen.getByLabelText("Inspector section Tabs")).toBeInTheDocument();
-		expect(screen.getByLabelText("Changes panel body")).toBeInTheDocument();
-		expect(screen.getByLabelText("Actions panel body")).toBeInTheDocument();
-		// Inspector tabs section starts collapsed; body only mounts when opened.
+		// Closed drawer: the tabs stay mounted (shortcuts keep working) but
+		// hidden, and the body only mounts when opened.
 		expect(
 			screen.queryByLabelText("Inspector tabs body"),
 		).not.toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Setup" })).toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+		expect(
+			screen.getByRole("tab", { name: "Setup", hidden: true }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("tab", { name: "Run", hidden: true }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("tab", { name: "Terminal", hidden: true }),
+		).toBeInTheDocument();
 		expect(panel).toHaveClass("relative");
 		expect(panel).toHaveClass("bg-background");
 		expect(dragRegion).toHaveAttribute("data-tauri-drag-region");
@@ -118,11 +131,8 @@ describe("App", () => {
 			screen.getByText("Ask to make changes, @mention files, run /commands"),
 		).toBeInTheDocument();
 		expect(resizeHandle).toHaveAttribute("aria-valuenow", "336");
-		expect(inspectorResizeHandle).toHaveAttribute("aria-valuenow", "336");
 		// Position is written as inline `right` directly on the handle
 		// (`useShellPanels.writePaneSize` keeps a `width - hitArea` offset).
-		expect(inspectorResizeHandle).toHaveStyle({ width: "20px" });
-		expect(inspectorResizeHandle.style.right).toBe("316px");
 		expect(safeAreas).toHaveLength(1);
 		expect(safeAreas[0]).toHaveClass("max-[960px]:hidden");
 		expect(groupsScrollRegion).toHaveClass("overflow-y-auto");
@@ -135,93 +145,36 @@ describe("App", () => {
 		expect(newWorkspaceButton).toBeInTheDocument();
 	});
 
-	it("toggles the inspector tabs section while leaving the first two panels expanded", async () => {
+	it("opens and closes the scripts drawer from the tabs collapse control", async () => {
 		const user = userEvent.setup();
 		render(<App />);
 		await screen.findByRole("main", { name: "Application shell" });
-		const tabsToggle = screen.getByLabelText("Toggle inspector tabs section");
-		const tabsChevron = tabsToggle.querySelector("svg");
-		const actionsChevron = screen
-			.getByLabelText("Toggle inspector actions section")
-			.querySelector("svg");
+		const drawer = screen.getByLabelText("Scripts and terminal");
+		// No workspace is selected in this shell, so the header's panel button
+		// isn't rendered; the tabs' own collapse control drives the same state.
+		const toggle = screen.getByLabelText("Toggle inspector tabs section");
 
-		expect(tabsChevron).toHaveStyle({
-			transition: "none",
-		});
-		expect(actionsChevron).toHaveStyle({
-			transition: "none",
-		});
-
-		// Default: tabs section collapsed; changes + actions bodies present.
-		expect(screen.getByLabelText("Changes panel body")).toBeInTheDocument();
-		expect(screen.getByLabelText("Actions panel body")).toBeInTheDocument();
+		expect(drawer).toHaveAttribute("data-open", "false");
 		expect(
 			screen.queryByLabelText("Inspector tabs body"),
 		).not.toBeInTheDocument();
 
-		// Clicking the toggle expands the tabs body.
-		await user.click(tabsToggle);
+		await user.click(toggle);
 
-		expect(screen.getByLabelText("Changes panel body")).toBeInTheDocument();
-		expect(screen.getByLabelText("Actions panel body")).toBeInTheDocument();
+		expect(drawer).toHaveAttribute("data-open", "true");
+		expect(drawer).not.toHaveStyle({ height: "0px" });
 		expect(screen.getByLabelText("Inspector tabs body")).toBeInTheDocument();
+		// The tabs fill the drawer rather than sizing themselves.
+		const tabsWrapper = screen.getByLabelText("Inspector section Tabs")
+			.parentElement?.parentElement;
+		expect(tabsWrapper).toHaveStyle({ height: "100%" });
 
-		// Clicking again collapses it back.
-		await user.click(tabsToggle);
+		await user.click(toggle);
 
-		expect(screen.getByLabelText("Changes panel body")).toBeInTheDocument();
-		expect(screen.getByLabelText("Actions panel body")).toBeInTheDocument();
+		expect(drawer).toHaveAttribute("data-open", "false");
 		expect(
 			screen.queryByLabelText("Inspector tabs body"),
 		).not.toBeInTheDocument();
-	});
-
-	it("measures the inspector height before the first visible frame", async () => {
-		const getBoundingClientRect = vi
-			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
-			.mockReturnValue({
-				x: 0,
-				y: 0,
-				width: 336,
-				height: 900,
-				top: 0,
-				right: 336,
-				bottom: 900,
-				left: 0,
-				toJSON: () => ({}),
-			});
-
-		try {
-			render(<App />);
-			await screen.findByRole("main", { name: "Application shell" });
-
-			// Section heights are written directly as inline `style.height` so
-			// mid-drag mousemove can update them without going through React.
-			// CSS custom properties are avoided because WebKit invalidates the
-			// entire subtree's computed style on any `setProperty()`, which
-			// caps inspector drags at ~28 FPS once the panel has many nodes.
-			// Verify the layout effect wrote the correct heights synchronously
-			// (runs before first paint). Container is 900px tall with 3 section
-			// headers (33×3=99), leaving 801px body budget. Defaults: changes
-			// body 240, actions body absorbs slack (801−240=561), tabs body 0.
-			await waitFor(() => {
-				expect(screen.getByLabelText("Inspector section Git")).toHaveStyle({
-					height: "273px", // 33 header + 240 body
-				});
-			});
-			expect(screen.getByLabelText("Inspector section Actions")).toHaveStyle({
-				height: "594px", // 33 header + 561 body (slack absorber)
-			});
-			// Tabs wrapper is collapsed (tabsOpen=false default) so its height
-			// is pinned to the section-header constant.
-			const tabsWrapper = screen.getByLabelText("Inspector section Tabs")
-				.parentElement?.parentElement;
-			expect(tabsWrapper).toHaveStyle({
-				height: "33px",
-			});
-		} finally {
-			getBoundingClientRect.mockRestore();
-		}
 	});
 
 	it("resizes the sidebar and persists the width", async () => {
@@ -277,18 +230,11 @@ describe("App", () => {
 		render(<App />);
 		await screen.findByRole("main", { name: "Application shell" });
 		const sidebar = getPaneElement("sidebar");
-		const inspector = getPaneElement("inspector");
 		const sidebarInner = document.querySelector(
 			'[data-shell-pane-inner="sidebar"]',
 		);
-		const inspectorInner = document.querySelector(
-			'[data-shell-pane-inner="inspector"]',
-		);
 		const sidebarHover = document.querySelector(
 			'[data-shell-pane-hover="sidebar"]',
-		);
-		const inspectorHover = document.querySelector(
-			'[data-shell-pane-hover="inspector"]',
 		);
 
 		expect(sidebar).toHaveClass(
@@ -301,26 +247,9 @@ describe("App", () => {
 			"max-[960px]:rounded-xl",
 			"max-[960px]:overflow-visible",
 		);
-		expect(inspector).toHaveClass(
-			"max-[960px]:absolute",
-			"max-[960px]:top-9",
-			"max-[960px]:bottom-[18px]",
-			"max-[960px]:h-auto",
-			"max-[960px]:right-0",
-			"max-[960px]:!w-6",
-			"max-[960px]:rounded-xl",
-			"max-[960px]:overflow-visible",
-		);
 		expect(sidebarHover).toHaveClass(
 			"max-[960px]:absolute",
 			"max-[960px]:left-0",
-			"max-[960px]:!w-6",
-			"max-[960px]:overflow-visible",
-			"max-[960px]:pointer-events-auto",
-		);
-		expect(inspectorHover).toHaveClass(
-			"max-[960px]:absolute",
-			"max-[960px]:right-0",
 			"max-[960px]:!w-6",
 			"max-[960px]:overflow-visible",
 			"max-[960px]:pointer-events-auto",
@@ -331,21 +260,11 @@ describe("App", () => {
 		expect(
 			screen.getByRole("separator", { name: "Resize sidebar" }),
 		).toHaveClass("max-[960px]:hidden");
-		expect(
-			screen.getByRole("separator", { name: "Resize inspector sidebar" }),
-		).toHaveClass("max-[960px]:hidden");
 
 		expect(sidebarInner).toHaveClass(
 			"max-[960px]:ml-3",
 			"max-[960px]:!w-[320px]",
 			"max-[960px]:-translate-x-full",
-			"max-[960px]:will-change-transform",
-			"max-[960px]:opacity-0",
-		);
-		expect(inspectorInner).toHaveClass(
-			"max-[960px]:mr-3",
-			"max-[960px]:!w-[320px]",
-			"max-[960px]:translate-x-full",
 			"max-[960px]:will-change-transform",
 			"max-[960px]:opacity-0",
 		);
@@ -356,49 +275,11 @@ describe("App", () => {
 			document.querySelector('[data-mini-sidebar-reveal="right"]'),
 		).not.toBeInTheDocument();
 		expect(sidebar).toHaveClass("max-[960px]:absolute");
-		expect(inspector).toHaveClass("max-[960px]:absolute");
 		expect(screen.getByLabelText("Workspace panel")).toHaveClass("flex-1");
-	});
-
-	it("resizes the inspector sidebar and persists the width", async () => {
-		render(<App />);
-		await screen.findByRole("main", { name: "Application shell" });
-
-		const resizeHandle = screen.getByRole("separator", {
-			name: "Resize inspector sidebar",
-		});
-
-		fireEvent.pointerDown(resizeHandle, {
-			pointerId: 1,
-			button: 0,
-			clientX: 1200,
-		});
-
-		await waitFor(() => {
-			expect(document.body.style.cursor).toBe("ew-resize");
-		});
-
-		fireEvent.pointerMove(resizeHandle, { pointerId: 1, clientX: 1172 });
-
-		await waitFor(() => {
-			expect(getPaneInlineWidth("inspector")).toBe("364px");
-		});
-
-		fireEvent.pointerUp(resizeHandle, { pointerId: 1 });
-
-		await waitFor(() => {
-			expect(document.body.style.cursor).toBe("");
-			expect(resizeHandle).toHaveAttribute("aria-valuenow", "364");
-		});
-
-		expect(window.localStorage.getItem(INSPECTOR_WIDTH_STORAGE_KEY)).toBe(
-			"364",
-		);
 	});
 
 	it("restores the saved sidebar width from localStorage", async () => {
 		window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, "404");
-		window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, "388");
 
 		render(<App />);
 		await screen.findByRole("main", { name: "Application shell" });
@@ -406,14 +287,10 @@ describe("App", () => {
 		// Width is exposed via the CSS var; the React state sync writes it immediately after mount.
 		await waitFor(() => {
 			expect(getPaneInlineWidth("sidebar")).toBe("404px");
-			expect(getPaneInlineWidth("inspector")).toBe("388px");
 		});
 		expect(
 			screen.getByRole("separator", { name: "Resize sidebar" }),
 		).toHaveAttribute("aria-valuenow", "404");
-		expect(
-			screen.getByRole("separator", { name: "Resize inspector sidebar" }),
-		).toHaveAttribute("aria-valuenow", "388");
 	});
 
 	it("falls back to repo-name initials when a workspace has no icon", () => {

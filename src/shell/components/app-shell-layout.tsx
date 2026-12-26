@@ -1,5 +1,6 @@
 // Assembly layout for the whole app surface. Holds the static DOM frame (the
-// <main> + the sidebar / workspace-pane / inspector three-column grid) and the
+// <main> + sidebar / workspace-pane columns, with the scripts drawer under the
+// workspace pane; the right inspector column only exists in editor mode) and the
 // provider stack + overlays around it. All data/handlers arrive pre-computed
 // from the AppShell orchestration layer as grouped child-prop bags — this file
 // is pure structure + wiring, no state of its own. Lifted verbatim out of
@@ -13,6 +14,7 @@ import { AppOverlays } from "./app-overlays";
 import { AppShellProviderStack } from "./app-shell-provider-stack";
 import { ShellInspectorPane } from "./shell-inspector-pane";
 import { ShellResizeSeparator } from "./shell-resize-separator";
+import { ShellScriptsDrawer } from "./shell-scripts-drawer";
 import { ShellSidebarPane } from "./shell-sidebar-pane";
 import { WorkspacePaneSurface } from "./workspace-pane-surface";
 
@@ -35,6 +37,8 @@ type Props = {
 	inspectorCollapsed: boolean;
 	isInspectorResizing: boolean;
 	inspectorWidth: number;
+	scriptsDrawerOpen: boolean;
+	onToggleScriptsDrawer: () => void;
 	handleResizeStart: (
 		target: ResizeTarget,
 	) => (event: PointerEvent<HTMLDivElement>) => void;
@@ -58,11 +62,21 @@ export function AppShellLayout({
 	inspectorCollapsed,
 	isInspectorResizing,
 	inspectorWidth,
+	scriptsDrawerOpen,
+	onToggleScriptsDrawer,
 	handleResizeStart,
 	handleResizeKeyDown,
 	overlays,
 }: Props) {
 	const { t } = useI18n();
+	// Scripts and terminals need a real working directory, same gate the
+	// inspector always had.
+	const hasScripts =
+		rightSidebarAvailable &&
+		workspaceModeHasGitContext(selectedWorkspaceDetail?.mode);
+	// The editor still gets the right column: its changed-files list is how
+	// you move between files there. Conversation mode gets the drawer.
+	const isEditor = workspaceViewMode === "editor";
 	return (
 		<AppShellProviderStack {...providerStack}>
 			<main
@@ -84,22 +98,35 @@ export function AppShellLayout({
 						</>
 					)}
 
-					<WorkspacePaneSurface {...workspacePane} />
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+						<WorkspacePaneSurface {...workspacePane} />
+						{hasScripts && !isEditor ? (
+							<ShellScriptsDrawer
+								open={scriptsDrawerOpen}
+								onToggle={onToggleScriptsDrawer}
+								workspaceId={inspector.workspaceId}
+								workspaceRootPath={inspector.workspaceRootPath}
+								selectedWorkspaceDetail={inspector.selectedWorkspaceDetail}
+								preferredEditor={inspector.preferredEditor}
+								onOpenEditorFile={inspector.onOpenEditorFile}
+								onOpenSettings={inspector.onOpenSettings}
+							/>
+						) : null}
+					</div>
 
-					{rightSidebarAvailable &&
-						workspaceModeHasGitContext(selectedWorkspaceDetail?.mode) && (
-							<>
-								<ShellResizeSeparator
-									side="inspector"
-									collapsed={inspectorCollapsed}
-									resizing={isInspectorResizing}
-									width={inspectorWidth}
-									onPointerDown={handleResizeStart("inspector")}
-									onKeyDown={handleResizeKeyDown("inspector")}
-								/>
-								<ShellInspectorPane {...inspector} />
-							</>
-						)}
+					{hasScripts && isEditor ? (
+						<>
+							<ShellResizeSeparator
+								side="inspector"
+								collapsed={inspectorCollapsed}
+								resizing={isInspectorResizing}
+								width={inspectorWidth}
+								onPointerDown={handleResizeStart("inspector")}
+								onKeyDown={handleResizeKeyDown("inspector")}
+							/>
+							<ShellInspectorPane {...inspector} />
+						</>
+					) : null}
 				</div>
 			</main>
 			<AppOverlays {...overlays} />

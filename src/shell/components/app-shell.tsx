@@ -9,6 +9,7 @@
 import { useMemo } from "react";
 import type { SettingsSection } from "@/features/settings";
 import { workspaceModeHasGitContext } from "@/lib/api";
+import { publishShellEvent } from "@/shell/event-bus";
 import { useAppShellState } from "@/shell/hooks/use-app-shell-state";
 import { AppShellLayout } from "./app-shell-layout";
 import { WorkspaceHeaderActions } from "./workspace-header-actions";
@@ -32,6 +33,11 @@ export function AppShell({
 	const selectedWorkspaceId = s.selectedWorkspaceId;
 	const inspectorCollapsed = sel.contextPanel.inspectorCollapsed;
 	const setInspectorCollapsed = sel.contextPanelActions.setInspectorCollapsed;
+	const scriptsDrawerOpen = sel.contextPanel.scriptsDrawerOpen;
+	const setScriptsDrawerOpen = sel.contextPanelActions.setScriptsDrawerOpen;
+	// In conversation mode the header's panel button drives the bottom scripts
+	// drawer; in the editor it still drives the right-hand file list.
+	const isEditorView = s.workspaceViewMode === "editor";
 
 	// P1-A: React Compiler bailed out on this ~1650-line AppShell, so it does
 	// NOT memoize these inline header JSX nodes — they get a fresh element
@@ -59,13 +65,18 @@ export function AppShell({
 					preferredEditor={chrome.preferredEditor}
 					openPreferredEditorShortcut={chrome.openPreferredEditorShortcut}
 					rightSidebarToggleShortcut={chrome.rightSidebarToggleShortcut}
-					inspectorCollapsed={inspectorCollapsed}
+					inspectorCollapsed={
+						isEditorView ? inspectorCollapsed : !scriptsDrawerOpen
+					}
+					bottomPanel={!isEditorView}
 					noGitContext={
 						!workspaceModeHasGitContext(data.selectedWorkspaceDetail?.mode)
 					}
 					onOpenPreferredEditor={chrome.handleOpenPreferredEditor}
 					onToggleInspector={() =>
-						setInspectorCollapsed((collapsed) => !collapsed)
+						isEditorView
+							? setInspectorCollapsed((collapsed) => !collapsed)
+							: setScriptsDrawerOpen((open) => !open)
 					}
 					onPickEditor={chrome.setPreferredEditorId}
 					pushWorkspaceToast={s.pushWorkspaceToast}
@@ -79,6 +90,8 @@ export function AppShell({
 			chrome.rightSidebarToggleShortcut,
 			chrome.handleOpenPreferredEditor,
 			inspectorCollapsed,
+			scriptsDrawerOpen,
+			isEditorView,
 			data.selectedWorkspaceDetail?.mode,
 			s.pushWorkspaceToast,
 		],
@@ -113,6 +126,24 @@ export function AppShell({
 				onCollapseSidebar: () => panels.setSidebarCollapsed(true),
 				onOpenSettings: data.handleOpenSettings,
 				pushWorkspaceToast: s.pushWorkspaceToast,
+				scripts:
+					sel.contextPanel.rightSidebarAvailable &&
+					data.selectedWorkspaceDetail?.repoId &&
+					workspaceModeHasGitContext(data.selectedWorkspaceDetail.mode)
+						? {
+								workspaceId: data.selectedWorkspaceDetail.id,
+								repoId: data.selectedWorkspaceDetail.repoId,
+								activeRunActionId:
+									data.selectedWorkspaceDetail.activeRunActionId ?? null,
+								setupCompletedAt:
+									data.selectedWorkspaceDetail.setupCompletedAt ?? null,
+								onRun: () => publishShellEvent({ type: "run-script" }),
+								onShow: (tab) => {
+									setScriptsDrawerOpen(true);
+									publishShellEvent({ type: "show-scripts-tab", tab });
+								},
+							}
+						: null,
 			}}
 			sidebarCollapsed={panels.sidebarCollapsed}
 			isSidebarResizing={panels.isSidebarResizing}
@@ -157,6 +188,8 @@ export function AppShell({
 				onOpenSettings: data.handleOpenSettings,
 			}}
 			inspectorCollapsed={inspectorCollapsed}
+			scriptsDrawerOpen={scriptsDrawerOpen}
+			onToggleScriptsDrawer={() => setScriptsDrawerOpen((open) => !open)}
 			isInspectorResizing={panels.isInspectorResizing}
 			inspectorWidth={panels.inspectorWidth}
 			handleResizeStart={panels.handleResizeStart}

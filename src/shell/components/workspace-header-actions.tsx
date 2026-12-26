@@ -6,6 +6,8 @@ import {
 	ChevronDown,
 	FolderOpen,
 	MoreHorizontal,
+	PanelBottomClose,
+	PanelBottomOpen,
 	PanelRightClose,
 	PanelRightOpen,
 } from "lucide-react";
@@ -42,6 +44,8 @@ type Props = {
 	openPreferredEditorShortcut: string | null;
 	rightSidebarToggleShortcut: string | null;
 	inspectorCollapsed: boolean;
+	/** The toggled panel is the bottom scripts drawer, not the right column. */
+	bottomPanel?: boolean;
 	/** No-git workspaces (chat + non-git) hide the editor/finder picker
 	 *  and the inspector toggle (the inspector pane is hidden entirely). */
 	noGitContext?: boolean;
@@ -58,6 +62,7 @@ export function WorkspaceHeaderActions({
 	openPreferredEditorShortcut,
 	rightSidebarToggleShortcut,
 	inspectorCollapsed,
+	bottomPanel = false,
 	noGitContext = false,
 	onOpenPreferredEditor,
 	onToggleInspector,
@@ -241,16 +246,24 @@ export function WorkspaceHeaderActions({
 						<TooltipTrigger asChild>
 							<Button
 								aria-label={
-									inspectorCollapsed
-										? "miscExpandRightSidebar"
-										: "miscCollapseRightSidebar"
+									bottomPanel
+										? "toggleScriptsPanel"
+										: inspectorCollapsed
+											? "miscExpandRightSidebar"
+											: "miscCollapseRightSidebar"
 								}
 								onClick={onToggleInspector}
 								variant="ghost"
 								size="icon-xs"
 								className="text-muted-foreground hover:text-foreground max-[960px]:hidden"
 							>
-								{inspectorCollapsed ? (
+								{bottomPanel ? (
+									inspectorCollapsed ? (
+										<PanelBottomOpen className="size-4" strokeWidth={1.8} />
+									) : (
+										<PanelBottomClose className="size-4" strokeWidth={1.8} />
+									)
+								) : inspectorCollapsed ? (
 									<PanelRightOpen className="size-4" strokeWidth={1.8} />
 								) : (
 									<PanelRightClose className="size-4" strokeWidth={1.8} />

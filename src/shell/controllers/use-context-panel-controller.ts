@@ -9,10 +9,14 @@ import { useStableActions } from "@/shell/hooks/use-stable-actions";
 export type ContextPanelState = {
 	inspectorCollapsed: boolean;
 	rightSidebarAvailable: boolean;
+	/** Bottom scripts drawer (Setup / Run / Terminal) in conversation mode.
+	 *  Closed until the user runs something or asks for it. */
+	scriptsDrawerOpen: boolean;
 };
 
 export type ContextPanelActions = {
 	setInspectorCollapsed: Dispatch<SetStateAction<boolean>>;
+	setScriptsDrawerOpen: Dispatch<SetStateAction<boolean>>;
 };
 
 export type ContextPanelController = {
@@ -28,19 +32,22 @@ export function useContextPanelController(
 	deps: ContextPanelControllerDeps,
 ): ContextPanelController {
 	const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+	const [scriptsDrawerOpen, setScriptsDrawerOpen] = useState(false);
 
 	const rightSidebarAvailable = deps.getViewMode() !== "start";
 
 	const actions = useStableActions<ContextPanelActions>({
 		setInspectorCollapsed,
+		setScriptsDrawerOpen,
 	});
 
 	const state = useMemo<ContextPanelState>(
 		() => ({
 			inspectorCollapsed,
 			rightSidebarAvailable,
+			scriptsDrawerOpen,
 		}),
-		[inspectorCollapsed, rightSidebarAvailable],
+		[inspectorCollapsed, rightSidebarAvailable, scriptsDrawerOpen],
 	);
 
 	return { state, actions };

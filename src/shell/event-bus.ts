@@ -49,7 +49,10 @@ export type ShellEvent =
 	  }
 	// Open a workspace file in the in-app editor (e.g. a background task's
 	// output file clicked in the composer task panel).
-	| { type: "open-file-in-editor"; path: string; line?: number };
+	| { type: "open-file-in-editor"; path: string; line?: number }
+	// Bring one tab of the scripts drawer forward (the shell opens the drawer
+	// itself). "terminal" focuses the newest terminal, spawning one if needed.
+	| { type: "show-scripts-tab"; tab: "setup" | "run" | "terminal" };
 
 export type ShellEventType = ShellEvent["type"];
 

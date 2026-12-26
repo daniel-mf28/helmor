@@ -291,6 +291,27 @@ export const WorkspaceRowItem = memo(
 			? "bg-yellow-500"
 			: "bg-chart-2";
 		const showStatusDot = statusDotLabel !== null;
+		// Spelled-out version of the dot above. A working agent gets no
+		// word: the spinning Helmor mark already says it, and the title
+		// needs the room in a narrow sidebar.
+		const signalLabel = isInteractionRequired
+			? t("navSignalNeedsYou")
+			: row.hasUnread && !isSending
+				? t("navSignalFinished")
+				: null;
+		const signalSlot = signalLabel ? (
+			<span
+				data-row-signal={isInteractionRequired ? "needs-you" : "finished"}
+				className={cn(
+					"ml-auto shrink-0 pl-1 text-mini leading-none",
+					isInteractionRequired
+						? "font-semibold text-yellow-600 dark:text-yellow-400"
+						: "text-muted-foreground",
+				)}
+			>
+				{signalLabel}
+			</span>
+		) : null;
 		// Local & Chat workspaces don't carry a meaningful per-row branch
 		// label (locals share the repo's HEAD; chats have no branch at
 		// all), so always fall back to the auto-titled session title.
@@ -384,7 +405,8 @@ export const WorkspaceRowItem = memo(
 								<span
 									aria-label={statusDotLabel ?? undefined}
 									className={cn(
-										"size-1.5 shrink-0 rounded-full",
+										"size-2 shrink-0 rounded-full",
+										isInteractionRequired && "animate-pulse",
 										statusDotClassName,
 									)}
 								/>
@@ -410,7 +432,8 @@ export const WorkspaceRowItem = memo(
 								<span
 									aria-label={statusDotLabel ?? undefined}
 									className={cn(
-										"pointer-events-none absolute -top-1 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
+										"pointer-events-none absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-sidebar",
+										isInteractionRequired && "animate-pulse",
 										statusDotClassName,
 									)}
 								/>
@@ -462,6 +485,7 @@ export const WorkspaceRowItem = memo(
 								{branchSlot}
 								<div className="row-content-fade flex min-w-0 flex-1 items-center gap-2">
 									{titleSlot}
+									{signalSlot}
 								</div>
 							</div>
 						);
@@ -481,6 +505,7 @@ export const WorkspaceRowItem = memo(
 							<div className="row-content-fade flex min-w-0 flex-1 items-center gap-2">
 								{branchSlot}
 								{titleSlot}
+								{signalSlot}
 							</div>
 						</div>
 					);
