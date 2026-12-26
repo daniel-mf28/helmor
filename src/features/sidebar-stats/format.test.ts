@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatTimeUntil } from "./format";
+import { formatBytes, formatTimeUntil, planLimitTone } from "./format";
 
 const GB = 1024 ** 3;
 
@@ -30,4 +30,15 @@ describe("formatTimeUntil", () => {
 		expect(formatTimeUntil(inMinutes(-5), now)).toBeNull();
 		expect(formatTimeUntil(inMinutes(0), now)).toBeNull();
 	});
+});
+
+it.each([
+	[100, "default"],
+	[51, "default"],
+	[50, "warning"],
+	[21, "warning"],
+	[20, "danger"],
+	[0, "danger"],
+] as const)("uses the appropriate plan color at %i%% remaining", (left, tone) => {
+	expect(planLimitTone(left)).toBe(tone);
 });

@@ -26,7 +26,7 @@ const scripts = (runActions: { id: string; name: string }[]) => ({
 	})),
 });
 
-function setup() {
+function setup(completedAt: string | null = null) {
 	const onRun = vi.fn();
 	const onShow = vi.fn();
 	renderWithProviders(
@@ -34,7 +34,7 @@ function setup() {
 			workspaceId="workspace-1"
 			repoId="repo-1"
 			activeRunActionId={null}
-			setupCompletedAt={null}
+			setupCompletedAt={completedAt}
 			runShortcut={null}
 			terminalShortcut={null}
 			onRun={onRun}
@@ -77,14 +77,15 @@ describe("SidebarScriptButtons", () => {
 		expect(onShow).toHaveBeenCalledWith("run");
 	});
 
-	it("Setup and Terminal open their tabs without running anything", async () => {
+	it("shows completed setup as a status icon alongside Run and Terminal", async () => {
 		apiMocks.loadRepoScripts.mockResolvedValue(scripts([]));
-		const { onRun, onShow, user } = setup();
+		const { onRun, onShow, user } = setup("2026-01-01");
+		await screen.findByRole("img", { name: "Setup completed" });
+		expect(screen.getAllByRole("button")).toHaveLength(2);
 
-		await user.click(screen.getByRole("button", { name: /setup/i }));
 		await user.click(screen.getByRole("button", { name: /terminal/i }));
 
-		expect(onShow.mock.calls).toEqual([["setup"], ["terminal"]]);
+		expect(onShow.mock.calls).toEqual([["terminal"]]);
 		expect(onRun).not.toHaveBeenCalled();
 	});
 });

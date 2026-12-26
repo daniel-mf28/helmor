@@ -25,8 +25,7 @@ export function StatsSection({
 	);
 }
 
-/** 3px progress bar. Neutral by default; `warning` / `danger` add the only
- *  colour in the stats area, for a plan that is running out. */
+/** Keep the theme accent in low-plan bars while prioritizing status colors. */
 export function ThinBar({
 	fraction,
 	tone = "default",
@@ -41,10 +40,10 @@ export function ThinBar({
 				className={cn(
 					"h-full rounded-full transition-[width]",
 					tone === "danger"
-						? "bg-destructive"
+						? "bg-[color-mix(in_oklch,var(--status-danger)_90%,var(--primary))]"
 						: tone === "warning"
-							? "bg-amber-500"
-							: "bg-foreground/45",
+							? "bg-[color-mix(in_oklch,var(--status-warning)_90%,var(--primary))]"
+							: "bg-primary",
 				)}
 				style={{ width }}
 			/>

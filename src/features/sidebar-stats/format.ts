@@ -27,3 +27,10 @@ export function formatTimeUntil(
 	const restHours = hours % 24;
 	return restHours ? `${days}d ${restHours}h` : `${days}d`;
 }
+
+/** Use the displayed percentage so the label and bar cross thresholds together. */
+export function planLimitTone(left: number) {
+	if (left <= 20) return "danger";
+	if (left <= 50) return "warning";
+	return "default";
+}

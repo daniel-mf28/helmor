@@ -1,7 +1,7 @@
 // Always-visible plan limits for every configured Claude account plus Codex:
 // how much of the current session window is LEFT (same reading as the
-// composer's usage popover). Neutral until a plan runs low, then amber at 60%
-// used and red at 80%. Built for a narrow sidebar: one line per plan.
+// composer's usage popover). Warn at 50% left and show danger
+// at 20% left. Built for a narrow sidebar: one line per plan.
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ClaudeIcon, OpenAIIcon } from "@/components/icons";
 import { buildClaudeAccounts } from "@/features/claude-accounts/accounts";
@@ -9,7 +9,6 @@ import {
 	parseClaudeRateLimits,
 	parseCodexRateLimits,
 	type RateLimitWindowDisplay,
-	ringTier,
 } from "@/features/composer/context-usage-ring/parse";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -18,7 +17,7 @@ import {
 } from "@/lib/query-client";
 import { useSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
-import { formatTimeUntil } from "./format";
+import { formatTimeUntil, planLimitTone } from "./format";
 import { StatsSection, ThinBar } from "./parts";
 
 type PlanRow = {
@@ -82,8 +81,8 @@ export function PlanLimits() {
 function PlanLimitRow({ row }: { row: PlanRow }) {
 	const { t, f } = useI18n();
 	const { window } = row;
-	const tier = ringTier(window.usedPercent);
 	const left = Math.round(window.leftPercent);
+	const tier = planLimitTone(left);
 	const resetIn =
 		window.resetsAt !== null && !window.expired
 			? formatTimeUntil(window.resetsAt, Date.now())
@@ -115,7 +114,7 @@ function PlanLimitRow({ row }: { row: PlanRow }) {
 						tier === "danger"
 							? "font-semibold text-destructive"
 							: tier === "warning"
-								? "font-semibold text-amber-600 dark:text-amber-400"
+								? "font-semibold text-[color-mix(in_oklch,var(--status-warning)_70%,var(--sidebar-fg))]"
 								: "text-foreground",
 					)}
 					aria-label={`${left}${t("left")}`}
