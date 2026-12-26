@@ -31,7 +31,12 @@
  */
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND } from "lexical";
+import {
+	$getSelection,
+	$isRangeSelection,
+	COMMAND_PRIORITY_HIGH,
+	KEY_ENTER_COMMAND,
+} from "lexical";
 import { useEffect } from "react";
 import { normalizeShortcutEvent } from "@/features/shortcuts/format";
 
@@ -81,7 +86,15 @@ export function SubmitPlugin({
 					}
 				}
 
-				if (event?.shiftKey) return false; // let Lexical handle newline
+				if (event?.shiftKey) {
+					// PlainTextPlugin defers to WebKit's beforeinput. Commit the break
+					// and caret together before typing or an image save can intervene.
+					const selection = $getSelection();
+					if (!$isRangeSelection(selection)) return false;
+					event.preventDefault();
+					selection.insertLineBreak(false);
+					return true;
+				}
 				event?.preventDefault();
 				if (!disabled) onSubmit();
 				return true;

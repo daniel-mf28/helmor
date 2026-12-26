@@ -66,18 +66,22 @@ export function SidebarScriptButtons({
 		null,
 		setupCompletedAt,
 	);
+	const setupLabel = {
+		success: t("setupCompleted"),
+		failure: t("miscWorkspaceSetupFailed"),
+		running: `${t("setup")} · ${t("running")}`,
+		idle: t("setup"),
+		"no-script": t("noSetupScriptConfigured"),
+	}[setupState];
 	const running = runState === "running";
 
 	return (
-		<div
-			className="flex shrink-0 items-center gap-1 border-t border-border/60 px-3 py-2"
-			data-sidebar-scripts
-		>
+		<div className="flex shrink-0 items-center gap-1.5" data-sidebar-scripts>
 			<WithTip label={running ? t("stop") : t("run")} shortcut={runShortcut}>
 				<Button
 					variant="outline"
 					size="xs"
-					className="min-w-0 flex-1 cursor-pointer gap-1.5 px-2 text-small"
+					className="cursor-pointer gap-1.5 px-2 text-small"
 					onClick={() => {
 						// With nothing configured, land on the Run tab's own
 						// "add a run script" prompt instead of doing nothing.
@@ -93,17 +97,6 @@ export function SidebarScriptButtons({
 					<span className="truncate">{running ? t("stop") : t("run")}</span>
 				</Button>
 			</WithTip>
-			<WithTip label={t("setup")}>
-				<Button
-					variant="outline"
-					size="xs"
-					className="min-w-0 flex-1 cursor-pointer gap-1.5 px-2 text-small"
-					onClick={() => onShow("setup")}
-				>
-					<ScriptStatusIcon state={setupState} />
-					<span className="truncate">{t("setup")}</span>
-				</Button>
-			</WithTip>
 			<WithTip label={t("terminal")} shortcut={terminalShortcut}>
 				<Button
 					aria-label={t("terminal")}
@@ -115,6 +108,17 @@ export function SidebarScriptButtons({
 					<SquareTerminal className="size-3.5" strokeWidth={1.8} />
 				</Button>
 			</WithTip>
+			{setupState !== "no-script" && (
+				<WithTip label={setupLabel}>
+					<span
+						role="img"
+						aria-label={setupLabel}
+						className="inline-flex shrink-0"
+					>
+						<ScriptStatusIcon state={setupState} />
+					</span>
+				</WithTip>
+			)}
 		</div>
 	);
 }

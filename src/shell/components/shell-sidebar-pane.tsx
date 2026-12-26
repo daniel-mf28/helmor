@@ -86,21 +86,6 @@ export function ShellSidebarPane({
 	scripts,
 }: Props) {
 	const { t, f } = useI18n();
-	// Footer summary counts. "Needs you" wins over "working" for a workspace
-	// that is both, matching the row marks.
-	const needsYouCount = interactionRequiredWorkspaceIds.size;
-	let workingCount = 0;
-	for (const id of busyWorkspaceIds) {
-		if (!interactionRequiredWorkspaceIds.has(id)) workingCount += 1;
-	}
-	const activitySummary = [
-		workingCount > 0 ? f("sidebarStatsWorking", { count: workingCount }) : null,
-		needsYouCount > 0
-			? f("sidebarStatsNeedsYou", { count: needsYouCount })
-			: null,
-	]
-		.filter(Boolean)
-		.join(" · ");
 	// Read the selected workspace + start flag from the ROUTER (Stage 3b: the
 	// router owns navigation intent). Both come from the same location, so the
 	// `start → null` highlight derivation and the auto-select gate stay mutually
@@ -224,25 +209,27 @@ export function ShellSidebarPane({
 							</TooltipContent>
 						</Tooltip>
 					</div>
-					{scripts ? (
-						<SidebarScriptButtons
-							{...scripts}
-							runShortcut={getShortcut(appSettings.shortcuts, "script.run")}
-							terminalShortcut={getShortcut(
-								appSettings.shortcuts,
-								"inspector.focusTerminal",
-							)}
-						/>
-					) : null}
 					<SidebarStats selectedWorkspaceId={selectedWorkspaceId} />
 					<div className="flex shrink-0 items-center gap-1.5 border-t border-border/60 px-3 pb-2 pt-1.5">
 						<SettingsButton
 							onClick={onOpenSettings}
 							shortcut={getShortcut(appSettings.shortcuts, "settings.open")}
 						/>
-						{activitySummary ? (
+						{scripts ? (
+							<SidebarScriptButtons
+								{...scripts}
+								runShortcut={getShortcut(appSettings.shortcuts, "script.run")}
+								terminalShortcut={getShortcut(
+									appSettings.shortcuts,
+									"inspector.focusTerminal",
+								)}
+							/>
+						) : null}
+						{interactionRequiredWorkspaceIds.size > 0 ? (
 							<span className="truncate text-mini text-muted-foreground">
-								{activitySummary}
+								{f("sidebarStatsNeedsYou", {
+									count: interactionRequiredWorkspaceIds.size,
+								})}
 							</span>
 						) : null}
 					</div>
