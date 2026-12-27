@@ -746,6 +746,15 @@ export class ClaudeSessionManager implements SessionManager {
 		let continuationGraceTimer: ReturnType<typeof setTimeout> | null = null;
 		let bgDrainSettledByGrace = false;
 		let deferredCompletedResult: SDKMessage | null = null;
+		// True once the CLI's post-drain continuation has visibly started
+		// (assistant / stream / tool_result activity after the last background
+		// task settled). From then on the agent is working: a foreground tool
+		// can legitimately run for minutes with only `system` events, so the
+		// "no continuation came" grace fallback must never fire.
+		let continuationStarted = false;
+		// tool_use ids seen without their tool_result yet. Ending the turn or
+		// `q.close()` while one is open SIGKILLs the running tool (exit 137).
+		const inFlightToolUses = new Set<string>();
 		let turnEnded = false;
 		// Last model call's usage: the context-circle fallback when the
 		// result has no per-call `iterations` (local models).
@@ -800,6 +809,7 @@ export class ClaudeSessionManager implements SessionManager {
 		const armContinuationGraceTimer = () => {
 			if (continuationGraceTimer !== null || turnEnded) return;
 			if (!deferredCompletedResult || pendingBgTasks.size > 0) return;
+			if (continuationStarted || inFlightToolUses.size > 0) return;
 			const graceMs = backgroundTaskContinuationGraceMs();
 			logger.info(
 				`[${requestId}] background tasks drained; awaiting agent continuation`,
@@ -808,6 +818,7 @@ export class ClaudeSessionManager implements SessionManager {
 			continuationGraceTimer = setTimeout(() => {
 				continuationGraceTimer = null;
 				if (turnEnded || pendingBgTasks.size > 0) return;
+				if (continuationStarted || inFlightToolUses.size > 0) return;
 				if (this.turns.isAbortRequested(sessionId)) return;
 				logger.error(
 					`[${requestId}] no agent continuation after background drain; replaying deferred completed`,
@@ -826,6 +837,21 @@ export class ClaudeSessionManager implements SessionManager {
 				}
 			}, graceMs);
 			(continuationGraceTimer as { unref?: () => void }).unref?.();
+		};
+		const trackToolUses = (message: SDKMessage) => {
+			const content = (message as { message?: { content?: unknown } }).message
+				?.content;
+			if (!Array.isArray(content)) return;
+			for (const block of content as Array<Record<string, unknown>>) {
+				if (block?.type === "tool_use" && typeof block.id === "string") {
+					inFlightToolUses.add(block.id);
+				} else if (
+					block?.type === "tool_result" &&
+					typeof block.tool_use_id === "string"
+				) {
+					inFlightToolUses.delete(block.tool_use_id);
+				}
+			}
 		};
 		const summarizePendingBgTasks = () =>
 			Array.from(pendingBgTasks.values())
@@ -849,9 +875,20 @@ export class ClaudeSessionManager implements SessionManager {
 					pendingTasks: summarizePendingBgTasks(),
 				},
 			);
-			bgDrainTimer = setTimeout(() => {
+			const onDrainTimeout = () => {
 				if (pendingBgTasks.size === 0 || this.turns.isAbortRequested(sessionId))
 					return;
+				// The agent is mid-tool (e.g. a long foreground command during a
+				// continuation): closing now would SIGKILL it. Check again later.
+				if (inFlightToolUses.size > 0) {
+					logger.info(
+						`[${requestId}] background drain timeout deferred: tool call in flight`,
+						{ inFlightCount: inFlightToolUses.size },
+					);
+					bgDrainTimer = setTimeout(onDrainTimeout, timeoutMs);
+					(bgDrainTimer as { unref?: () => void }).unref?.();
+					return;
+				}
 				bgDrainTimedOut = true;
 				logger.error(
 					`[${requestId}] background task drain timed out; closing Claude query`,
@@ -870,7 +907,8 @@ export class ClaudeSessionManager implements SessionManager {
 						...errorDetails(closeErr),
 					});
 				}
-			}, timeoutMs);
+			};
+			bgDrainTimer = setTimeout(onDrainTimeout, timeoutMs);
 			(bgDrainTimer as { unref?: () => void }).unref?.();
 		};
 
@@ -967,6 +1005,9 @@ export class ClaudeSessionManager implements SessionManager {
 				if (message.type === "system") {
 					if (bgMembership.apply(message) === "added") {
 						clearContinuationGraceTimer();
+						// New background work: the next drain starts a fresh wait for
+						// a continuation.
+						continuationStarted = false;
 					}
 					// Last pending task settled while a `completed` sits deferred:
 					// keep draining (the CLI re-invokes the agent to synthesize and
@@ -981,6 +1022,14 @@ export class ClaudeSessionManager implements SessionManager {
 					// Continuation underway — the genuinely terminal result will
 					// follow (or the drain timeout / post-loop fallback catches it).
 					clearContinuationGraceTimer();
+					trackToolUses(message);
+					if (
+						deferredCompletedResult &&
+						pendingBgTasks.size === 0 &&
+						isContinuationEvidence(message)
+					) {
+						continuationStarted = true;
+					}
 				}
 				// A `completed` result while background tasks are still pending is
 				// NOT terminal: ending here closes the query and kills the
@@ -991,6 +1040,7 @@ export class ClaudeSessionManager implements SessionManager {
 				// fall through to the terminal branch below.
 				if (isCompletedResult(message) && pendingBgTasks.size > 0) {
 					deferredCompletedResult = message;
+					continuationStarted = false;
 					ensureBgDrainTimer();
 					const meta = buildClaudeStoredMeta(
 						message,
@@ -1573,6 +1623,24 @@ function isResultMessage(
  *  same `query()` stays alive and resumes via `task_notification`. NOT
  *  terminal: must be filtered before passthrough so it never reaches the
  *  accumulator (one-result-per-turn) and never fires `end`. */
+/**
+ * Visible proof that the CLI's post-drain continuation has started: the agent
+ * is streaming or calling tools. A plain `user` message is NOT proof (it can
+ * be a queued notification echo), but a `tool_result` is.
+ */
+function isContinuationEvidence(message: SDKMessage): boolean {
+	if (message.type === "assistant" || message.type === "stream_event") {
+		return true;
+	}
+	if (message.type !== "user") return false;
+	const content = (message as { message?: { content?: unknown } }).message
+		?.content;
+	return (
+		Array.isArray(content) &&
+		content.some((b) => (b as { type?: string })?.type === "tool_result")
+	);
+}
+
 function isBackgroundPauseResult(message: SDKMessage): boolean {
 	return (
 		message.type === "result" &&
