@@ -18,9 +18,14 @@ import {
 import { useSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { formatTimeUntil, planLimitTone } from "./format";
+import { useNow } from "./hooks/use-now";
 import { StatsSection, ThinBar } from "./parts";
 
-type PlanRow = {
+/** How often the "resets in" countdown re-renders. Minute precision is all
+ *  it shows, so 30 s keeps it at most half a minute behind. */
+const COUNTDOWN_TICK_MS = 30_000;
+
+export type PlanRow = {
 	id: string;
 	provider: "claude" | "codex";
 	label: string;
@@ -31,6 +36,7 @@ export function PlanLimits() {
 	const { t } = useI18n();
 	const { settings } = useSettings();
 	const accounts = buildClaudeAccounts(settings);
+	const now = useNow(COUNTDOWN_TICK_MS);
 
 	const claudeResults = useQueries({
 		queries: accounts.map((account) =>
@@ -71,22 +77,22 @@ export function PlanLimits() {
 		>
 			<div className="flex flex-col gap-2">
 				{rows.map((row) => (
-					<PlanLimitRow key={row.id} row={row} />
+					<PlanLimitRow key={row.id} row={row} now={now} />
 				))}
 			</div>
 		</StatsSection>
 	);
 }
 
-function PlanLimitRow({ row }: { row: PlanRow }) {
+export function PlanLimitRow({ row, now }: { row: PlanRow; now: number }) {
 	const { t, f } = useI18n();
 	const { window } = row;
 	const left = Math.round(window.leftPercent);
 	const tier = planLimitTone(left);
+	// `now` comes from a ticking clock, so this stays live between fetches
+	// (and goes blank once the reset moment passes, without waiting for one).
 	const resetIn =
-		window.resetsAt !== null && !window.expired
-			? formatTimeUntil(window.resetsAt, Date.now())
-			: null;
+		window.resetsAt !== null ? formatTimeUntil(window.resetsAt, now) : null;
 	const Icon = row.provider === "claude" ? ClaudeIcon : OpenAIIcon;
 
 	return (
