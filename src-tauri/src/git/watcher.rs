@@ -418,6 +418,10 @@ fn start_watcher<R: Runtime>(
                 );
             }
             if refs_changed {
+                // A push (Helmor's, an agent's, or the terminal's) or a fetch
+                // just moved refs — any cached "branch not on remote" answer
+                // may now be wrong, so the next forge poll must re-ask.
+                crate::git::remote_branch_cache::invalidate_all();
                 ui_sync::publish(
                     &app_handle,
                     ui_sync::UiMutationEvent::WorkspaceGitStateChanged {
