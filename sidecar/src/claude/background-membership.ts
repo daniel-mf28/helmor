@@ -21,6 +21,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 export interface PendingBgTask {
 	taskId: string;
+	runId?: string;
 	toolUseId?: string;
 	taskType?: string;
 	description?: string;
@@ -37,6 +38,7 @@ export type BackgroundMembershipChange =
 
 interface LevelEntry {
 	task_id?: unknown;
+	run_id?: unknown;
 	task_type?: unknown;
 	description?: unknown;
 	ambient?: unknown;
@@ -79,20 +81,29 @@ export class BackgroundTaskMembership {
 		for (const entry of entries) {
 			if (!entry || typeof entry.task_id !== "string") continue;
 			if (entry.ambient === true) continue;
-			const prior = this.pending.get(entry.task_id);
-			next.set(entry.task_id, {
-				taskId: entry.task_id,
-				toolUseId: prior?.toolUseId,
-				taskType:
-					typeof entry.task_type === "string"
-						? entry.task_type
-						: prior?.taskType,
-				description:
-					typeof entry.description === "string"
-						? entry.description
-						: prior?.description,
-				startedAt: prior?.startedAt ?? Date.now(),
-			});
+			const runId = typeof entry.run_id === "string" ? entry.run_id : undefined;
+			const existing = this.pending.get(entry.task_id);
+			const prior =
+				existing?.runId && runId && existing.runId !== runId
+					? undefined
+					: existing;
+			const task = prior ?? { taskId: entry.task_id, startedAt: Date.now() };
+			next.set(
+				entry.task_id,
+				Object.assign(task, {
+					runId: runId ?? prior?.runId,
+					taskId: entry.task_id,
+					toolUseId: prior?.toolUseId,
+					taskType:
+						typeof entry.task_type === "string"
+							? entry.task_type
+							: prior?.taskType,
+					description:
+						typeof entry.description === "string"
+							? entry.description
+							: prior?.description,
+				}),
+			);
 		}
 		let added = false;
 		for (const id of next.keys()) {

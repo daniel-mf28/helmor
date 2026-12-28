@@ -1,26 +1,60 @@
-import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export function StatsSection({
+	section,
 	title,
 	aside,
+	bar,
 	children,
 }: {
+	section: "storage" | "plans";
 	title: string;
 	aside?: ReactNode;
+	bar?: ReactNode;
 	children: ReactNode;
 }) {
+	const key = `helmor.sidebar.${section}.collapsed`;
+	const [collapsed, setCollapsed] = useState(() => {
+		try {
+			return localStorage.getItem(key) === "true";
+		} catch {
+			return false;
+		}
+	});
+	function toggle() {
+		setCollapsed(!collapsed);
+		try {
+			localStorage.setItem(key, String(!collapsed));
+		} catch {
+			/* Storage may be disabled. */
+		}
+	}
 	return (
-		<section className="border-t border-border/60 px-3.5 pb-2.5 pt-2.5">
-			<div className="mb-2 flex items-baseline text-mini font-semibold uppercase tracking-[0.07em] text-muted-foreground">
-				<span>{title}</span>
-				{aside ? (
-					<span className="ml-auto font-normal normal-case tracking-normal text-muted-foreground/70">
+		<section className="border-t border-border/60 px-3.5 pb-2 pt-1">
+			<button
+				type="button"
+				aria-label={title}
+				aria-expanded={!collapsed}
+				onClick={toggle}
+				className="flex w-full cursor-pointer items-center gap-1 py-1.5 text-mini font-semibold uppercase tracking-[0.07em] text-muted-foreground hover:text-foreground"
+			>
+				<ChevronRight
+					className={cn(
+						"size-3 shrink-0 transition-transform motion-reduce:transition-none",
+						!collapsed && "rotate-90",
+					)}
+				/>
+				<span className="truncate">{title}</span>
+				{aside && (!collapsed || section === "storage") && (
+					<span className="ml-auto shrink-0 font-normal normal-case tracking-normal text-muted-foreground/70">
 						{aside}
 					</span>
-				) : null}
-			</div>
-			{children}
+				)}
+			</button>
+			{bar}
+			{!collapsed && <div className={bar ? "mt-2" : undefined}>{children}</div>}
 		</section>
 	);
 }

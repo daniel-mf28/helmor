@@ -236,6 +236,7 @@ pub(super) fn stream_via_sidecar(
     // `query()` calls can't stack against the same `resume:` id and
     // corrupt the conversation jsonl (issue #398).
     let registered = active_streams.try_register_for_session(ActiveStreamHandle {
+        background_tasks: Vec::new(),
         request_id: request_id.clone(),
         sidecar_session_id: sidecar_session_id.clone(),
         provider: model.provider.to_string(),
@@ -311,6 +312,7 @@ pub(super) fn stream_via_sidecar(
         });
         let mut event_count: u64 = 0;
         let mut heartbeat_count: u64 = 0;
+        let mut stopped = false;
 
         let mut exchange_ctx: Option<ExchangeContext> = None;
         // `persisted_turn_count` lives in this local rather than in
@@ -528,6 +530,16 @@ pub(super) fn stream_via_sidecar(
                 }
             };
 
+            if event.event_type() == "background_snapshot" {
+                if let Ok(tasks) = serde_json::from_value(event.raw["tasks"].clone()) {
+                    active_streams_state.replace_tasks(&rid, tasks);
+                    crate::ui_sync::publish(
+                        &app,
+                        crate::ui_sync::UiMutationEvent::ActiveStreamsChanged,
+                    );
+                }
+                continue;
+            }
             // Heartbeats are keepalives only — do not advance pipeline state.
             if event.event_type() == "heartbeat" {
                 heartbeat_count += 1;
@@ -620,6 +632,7 @@ pub(super) fn stream_via_sidecar(
                     // emit pair (and appends the persisted exit-plan
                     // review row when one was captured earlier).
                     let is_aborted = event.event_type() == "aborted";
+                    stopped = is_aborted;
                     let reason = if is_aborted {
                         Some(
                             event
@@ -1529,7 +1542,20 @@ pub(super) fn stream_via_sidecar(
             "stream: event loop exited, cleaning up subscription"
         );
         sidecar_state.unsubscribe(&rid);
-        active_streams_state.unregister(&rid);
+        if let Some(stream) = active_streams_state.unregister(&rid) {
+            if !stopped && !stream.background_tasks.is_empty() {
+                if let Some(session_id) = stream.helmor_session_id {
+                    crate::ui_sync::publish(
+                        &app,
+                        crate::ui_sync::UiMutationEvent::BackgroundTasksInterrupted {
+                            session_id,
+                            workspace_id: stream.workspace_id,
+                            count: stream.background_tasks.len(),
+                        },
+                    );
+                }
+            }
+        }
         crate::ui_sync::publish(&app, crate::ui_sync::UiMutationEvent::ActiveStreamsChanged);
     });
 

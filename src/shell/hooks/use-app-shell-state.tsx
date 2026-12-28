@@ -19,7 +19,7 @@ import type { SettingsSection } from "@/features/settings";
 import { useSettings } from "@/lib/settings";
 import { isQuickPanelWindow } from "@/lib/window-role";
 import { useRouterSelection } from "@/router/use-router-selection";
-import { publishShellEvent } from "@/shell/event-bus";
+import { publishShellEvent, useShellEvent } from "@/shell/event-bus";
 import { useEnsureDefaultModel } from "@/shell/hooks/use-ensure-default-model";
 import { useGlobalShortcutHandlers } from "@/shell/hooks/use-global-shortcut-handlers";
 import { useNavigationSidebar } from "@/shell/hooks/use-navigation-sidebar";
@@ -224,6 +224,9 @@ export function useAppShellState({
 			}
 		},
 		[sel.handleSelectWorkspace, sel.handleSelectSession],
+	);
+	useShellEvent("reveal-task-session", ({ workspaceId, sessionId }) =>
+		handleWorkspaceReveal(workspaceId, sessionId),
 	);
 	useUiSyncBridge({
 		queryClient,

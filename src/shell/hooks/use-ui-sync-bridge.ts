@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import { helmorQueryKeys } from "@/lib/query-client";
 import { requestSidebarReconcile } from "@/lib/sidebar-mutation-gate";
+import { publishShellEvent } from "@/shell/event-bus";
 
 type Options = {
 	queryClient: QueryClient;
@@ -245,6 +246,9 @@ function handleUiMutation(
 			return;
 		case "pendingCliSendQueued":
 			void options.processPendingCliSends();
+			return;
+		case "backgroundTasksInterrupted":
+			if (options.onWorkspaceReveal) publishShellEvent(event);
 			return;
 		case "activeStreamsChanged":
 			void queryClient.invalidateQueries({

@@ -1,4 +1,4 @@
-// Always-visible plan limits for every configured Claude account plus Codex:
+// Plan limits for every configured Claude account plus Codex:
 // how much of the current session window is LEFT (same reading as the
 // composer's usage popover). Warn at 50% left and show danger
 // at 20% left. Built for a narrow sidebar: one line per plan.
@@ -33,7 +33,6 @@ export type PlanRow = {
 };
 
 export function PlanLimits() {
-	const { t } = useI18n();
 	const { settings } = useSettings();
 	const accounts = buildClaudeAccounts(settings);
 	const now = useNow(COUNTDOWN_TICK_MS);
@@ -68,10 +67,15 @@ export function PlanLimits() {
 		});
 	}
 
-	if (rows.length === 0) return null;
+	return <PlanRows rows={rows} now={now} />;
+}
 
+export function PlanRows({ rows, now }: { rows: PlanRow[]; now: number }) {
+	const { t } = useI18n();
+	if (rows.length === 0) return null;
 	return (
 		<StatsSection
+			section="plans"
 			title={t("sidebarStatsPlanLimits")}
 			aside={t("sidebarStatsLeft")}
 		>

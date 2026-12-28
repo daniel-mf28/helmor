@@ -48,7 +48,7 @@ export function StorageSection({
 	if (isError) return null;
 	if (isPending || !stats) {
 		return (
-			<StatsSection title={t("sidebarStatsStorage")}>
+			<StatsSection section="storage" title={t("sidebarStatsStorage")}>
 				<div className="text-small text-muted-foreground">
 					{t("sidebarStatsMeasuring")}
 				</div>
@@ -69,26 +69,29 @@ export function StorageSection({
 
 	return (
 		<StatsSection
+			section="storage"
 			title={t("sidebarStatsStorage")}
 			aside={formatBytes(stats.totalBytes)}
+			bar={
+				stats.totalBytes > 0 ? (
+					<div className="flex h-[3px] gap-[2px] overflow-hidden rounded-full">
+						{shares.map((share, index) => (
+							<div
+								key={share.repoId}
+								title={`${share.repoName} · ${formatBytes(share.bytes)}`}
+								className="h-full min-w-[2px] bg-foreground"
+								style={{
+									flexGrow: share.bytes,
+									flexBasis: 0,
+									opacity:
+										SHARE_OPACITY[Math.min(index, SHARE_OPACITY.length - 1)],
+								}}
+							/>
+						))}
+					</div>
+				) : null
+			}
 		>
-			{stats.totalBytes > 0 ? (
-				<div className="mb-2 flex h-[3px] gap-[2px] overflow-hidden rounded-full">
-					{shares.map((share, index) => (
-						<div
-							key={share.repoId}
-							title={`${share.repoName} · ${formatBytes(share.bytes)}`}
-							className="h-full min-w-[2px] bg-foreground"
-							style={{
-								flexGrow: share.bytes,
-								flexBasis: 0,
-								opacity:
-									SHARE_OPACITY[Math.min(index, SHARE_OPACITY.length - 1)],
-							}}
-						/>
-					))}
-				</div>
-			) : null}
 			{selected && showSelected ? (
 				<StatLine
 					label={t("sidebarStatsThisWorkspace")}

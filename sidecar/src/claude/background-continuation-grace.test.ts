@@ -22,6 +22,7 @@ type Step = SDKMessage | { delayMs: number };
 let scenario: Step[] = [];
 let queryCloseCount = 0;
 const GRACE = "HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS";
+// Exercise the former cutoff with a short deadline if it ever returns.
 const DRAIN = "HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS";
 const prev = { grace: process.env[GRACE], drain: process.env[DRAIN] };
 
@@ -187,7 +188,6 @@ const resultUuids = (spy: ReturnType<typeof makeSpyEmitter>) =>
 describe("continuation grace vs long foreground tool", () => {
 	test("(a) continuation with a tool in flight + only system events > grace: must NOT end or close", async () => {
 		process.env[GRACE] = "30";
-		process.env[DRAIN] = "60000";
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -220,7 +220,6 @@ describe("continuation grace vs long foreground tool", () => {
 
 	test("(a2) the old turn is not ended while the tool runs", async () => {
 		process.env[GRACE] = "30";
-		process.env[DRAIN] = "60000";
 		let endsDuringTool = -1;
 		let closesDuringTool = -1;
 		scenario = [
@@ -251,7 +250,6 @@ describe("continuation grace vs long foreground tool", () => {
 
 	test("(a3) streaming text (no tool) after the drain also stops the grace fallback", async () => {
 		process.env[GRACE] = "30";
-		process.env[DRAIN] = "60000";
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -274,7 +272,6 @@ describe("continuation grace vs long foreground tool", () => {
 
 	test("(b) no continuation at all: still falls back after the grace", async () => {
 		process.env[GRACE] = "20";
-		process.env[DRAIN] = "60000";
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -317,7 +314,6 @@ describe("continuation grace vs long foreground tool", () => {
 
 	test("(d) continuation spawns a NEW bg task: defers again, grace restarts, ends on final", async () => {
 		process.env[GRACE] = "30";
-		process.env[DRAIN] = "60000";
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -345,7 +341,6 @@ describe("continuation grace vs long foreground tool", () => {
 
 	test("(d2) after a new bg task drains with NO second continuation, the grace fallback still fires", async () => {
 		process.env[GRACE] = "20";
-		process.env[DRAIN] = "60000";
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -368,6 +363,100 @@ describe("continuation grace vs long foreground tool", () => {
 		expect(queryCloseCount).toBeGreaterThanOrEqual(1);
 	});
 
+	test("a long shell waiter stays live across repeated polling alarms and the old deadline", async () => {
+		process.env[DRAIN] = "40";
+		const live = (...ids: string[]) =>
+			sys(
+				"background_tasks_changed",
+				{
+					tasks: ids.map((task_id) => ({
+						task_id,
+						task_type: "local_bash",
+						description: task_id,
+					})),
+				},
+				`live-${ids.join("-")}`,
+			);
+		scenario = [live("waiter"), completed("waiting")];
+		for (const alarm of ["poll1", "poll2", "poll3"]) {
+			scenario.push(
+				assistant("checking capacity"),
+				live("waiter", alarm),
+				completed(`waiting-${alarm}`),
+				delay(25),
+				taskNotification(alarm),
+				live("waiter"),
+			);
+		}
+		scenario.push(
+			taskNotification("waiter"),
+			live(),
+			assistant("finished"),
+			completed("final"),
+		);
+		const spy = makeSpyEmitter();
+		await new ClaudeSessionManager().sendMessage(
+			"req-poll",
+			params(),
+			spy.emitter,
+		);
+		expect(
+			spy.passthroughs.filter(
+				(m) => (m as { subtype?: string }).subtype === "task_notification",
+			),
+		).toHaveLength(4);
+		expect(resultUuids(spy)).toEqual(["final"]);
+		expect(spy.ends).toBe(1);
+		expect(queryCloseCount).toBe(1);
+	});
+
+	test("successive wake-ups survive the original drain deadline with no foreground tool", async () => {
+		process.env[DRAIN] = "40";
+		scenario = [
+			taskStarted("alarm1"),
+			completed("r-1"),
+			delay(25),
+			taskNotification("alarm1"),
+			assistant("checking"),
+			taskStarted("alarm2"),
+			completed("r-2"),
+			delay(90),
+			taskNotification("alarm2"),
+			assistant("checked again"),
+			completed("r-final"),
+		];
+		const spy = makeSpyEmitter();
+		await new ClaudeSessionManager().sendMessage(
+			"req-wake",
+			params(),
+			spy.emitter,
+		);
+		expect(resultUuids(spy)).toEqual(["r-final"]);
+		expect(spy.ends).toBe(1);
+	});
+
+	test("continuation starts before the last task settles and stays active beyond grace", async () => {
+		process.env[GRACE] = "10";
+		scenario = [
+			taskStarted("a"),
+			taskStarted("b"),
+			completed("r-1"),
+			taskNotification("a"),
+			assistant("checking"),
+			taskNotification("b"),
+			delay(60),
+			completed("r-final"),
+		];
+		const spy = makeSpyEmitter();
+		await new ClaudeSessionManager().sendMessage(
+			"req-overlap",
+			params(),
+			spy.emitter,
+		);
+		expect(resultUuids(spy)).toEqual(["r-final"]);
+		expect(spy.ends).toBe(1);
+	});
+
 	test("drain timeout does not close the query while a tool call is in flight", async () => {
 		process.env[GRACE] = "10";
 		process.env[DRAIN] = "30";
@@ -375,7 +464,7 @@ describe("continuation grace vs long foreground tool", () => {
 			assistant("dispatching"),
 			taskStarted("bg1"),
 			taskStarted("bg2"),
-			completed("r-1"), // deferred, drain timer armed (30ms)
+			completed("r-1"), // deferred with both tasks pending
 			taskNotification("bg1"), // bg2 still pending
 			assistantToolUse("fg1"),
 			delay(100), // drain timer would fire here
