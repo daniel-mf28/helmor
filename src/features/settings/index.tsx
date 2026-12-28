@@ -60,6 +60,7 @@ import { useSettings, VALID_NOTIFICATION_SOUNDS } from "@/lib/settings";
 import { requestSidebarReconcile } from "@/lib/sidebar-mutation-gate";
 import { cn } from "@/lib/utils";
 import { clampEffort, findModelOption } from "@/lib/workspace-helpers";
+import { BackgroundTaskSettings } from "./components/background-task-settings";
 import { SettingsGroup, SettingsRow } from "./components/settings-row";
 import { SettingsSelect } from "./components/settings-select";
 import { AccountPanel } from "./panels/account";
@@ -322,6 +323,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 											</Button>
 										</div>
 									</SettingsRow>
+									<BackgroundTaskSettings />
 									<SettingsRow
 										title="expandTerminalsHover"
 										description="enlargeInspectorTerminalsWhenCursorRests"

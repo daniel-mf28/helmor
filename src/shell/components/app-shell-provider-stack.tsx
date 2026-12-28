@@ -7,6 +7,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { QuitConfirmDialog } from "@/components/quit-confirm-dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { TaskMonitor } from "@/features/background-tasks/monitor";
 import { ComposerInsertProvider } from "@/lib/composer-insert-context";
 import { SessionRunStatesProvider } from "@/lib/session-run-state-context";
 import { WorkspaceToastProvider } from "@/lib/workspace-toast-context";
@@ -36,7 +37,11 @@ export function AppShellProviderStack({
 				<WorkspaceToastProvider value={pushWorkspaceToast}>
 					<SessionRunStatesProvider value={sessionRunStates}>
 						<ComposerInsertProvider value={insertIntoComposer}>
-							{children}
+							{showQuitConfirm ? (
+								<TaskMonitor>{children}</TaskMonitor>
+							) : (
+								children
+							)}
 						</ComposerInsertProvider>
 					</SessionRunStatesProvider>
 				</WorkspaceToastProvider>

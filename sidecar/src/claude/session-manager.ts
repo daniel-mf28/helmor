@@ -47,6 +47,7 @@ import {
 	TITLE_GENERATION_TIMEOUT_MS,
 } from "../title.js";
 import { BackgroundTaskMembership } from "./background-membership.js";
+import { BackgroundTaskTracker } from "./background-task-tracker.js";
 import { claudeConfigDirEnv, expandClaudeConfigDir } from "./config-dir.js";
 import { loadProjectMcpServers } from "./project-mcp.js";
 import { isStaleResumeNotificationResult } from "./stale-resume-result.js";
@@ -70,15 +71,6 @@ const SLASH_COMMANDS_TIMEOUT_MS = 20_000;
 const CONTEXT_USAGE_TIMEOUT_MS = 30_000;
 
 /**
- * Upper bound after a turn's `completed` result has been deferred for pending
- * `run_in_background` tasks. Normal background tasks still report back through
- * `task_notification`; this only prevents a missing/never-settling task event
- * from leaving the Helmor session busy forever.
- */
-const BACKGROUND_TASK_DRAIN_TIMEOUT_MS = 20 * 60_000;
-const BACKGROUND_TASK_DRAIN_TIMEOUT_ENV = "HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS";
-
-/**
  * After the last pending background task settles, the CLI re-invokes the main
  * agent on the SAME query to synthesize the results and then emits a second,
  * genuinely terminal `completed` (contract recorded against claude 2.1.205:
@@ -87,7 +79,7 @@ const BACKGROUND_TASK_DRAIN_TIMEOUT_ENV = "HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS";
  * after the pending count hits zero. This grace bounds the wait for the FIRST
  * sign of that continuation — if nothing but system events arrives (e.g. a
  * task killed with no notification), we fall back to replaying the deferred
- * `completed` instead of hanging until the 20-minute drain timeout.
+ * `completed` instead of waiting indefinitely.
  */
 const BACKGROUND_TASK_CONTINUATION_GRACE_MS = 60_000;
 const BACKGROUND_TASK_CONTINUATION_GRACE_ENV =
@@ -185,6 +177,7 @@ const MCP_BLOCKING_ENV: Record<string, string> = {
 };
 
 interface LiveSession {
+	readonly taskTracker: BackgroundTaskTracker;
 	readonly query: Query;
 	readonly abortController: AbortController;
 	/**
@@ -366,6 +359,12 @@ async function buildUserMessageWithImages(
 
 export class ClaudeSessionManager implements SessionManager {
 	private readonly sessions = new Map<string, LiveSession>();
+	async stopBackgroundTask(sessionId: string, handle: string) {
+		const live = this.sessions.get(sessionId);
+		if (!live) throw new Error("This Claude session has ended.");
+		return live.taskTracker.stop(handle);
+	}
+
 	/** Shared Stop handling: instant `aborted` emit at any point (see
 	 *  ActiveTurnRegistry). Identical across all four providers. */
 	private readonly turns = new ActiveTurnRegistry();
@@ -724,7 +723,12 @@ export class ClaudeSessionManager implements SessionManager {
 			},
 		});
 
+		const bgMembership = new BackgroundTaskMembership();
+		const taskTracker = new BackgroundTaskTracker(bgMembership, q, (tasks) =>
+			emitter.passthrough(requestId, { type: "background_snapshot", tasks }),
+		);
 		const live: LiveSession = {
+			taskTracker,
 			query: q,
 			abortController,
 			promptSource,
@@ -739,19 +743,11 @@ export class ClaudeSessionManager implements SessionManager {
 		// `completed` while any are still pending would `q.close()` the
 		// claude-code subprocess and kill them before they notify, so we keep
 		// draining the SAME query until they all settle (see deferral below).
-		const bgMembership = new BackgroundTaskMembership();
+
 		const pendingBgTasks = bgMembership.pending;
-		let bgDrainTimer: ReturnType<typeof setTimeout> | null = null;
-		let bgDrainTimedOut = false;
 		let continuationGraceTimer: ReturnType<typeof setTimeout> | null = null;
-		let bgDrainSettledByGrace = false;
 		let deferredCompletedResult: SDKMessage | null = null;
-		// True once the CLI's post-drain continuation has visibly started
-		// (assistant / stream / tool_result activity after the last background
-		// task settled). From then on the agent is working: a foreground tool
-		// can legitimately run for minutes with only `system` events, so the
-		// "no continuation came" grace fallback must never fire.
-		let continuationStarted = false;
+		let awaitingBackgroundResult = false;
 		// tool_use ids seen without their tool_result yet. Ending the turn or
 		// `q.close()` while one is open SIGKILLs the running tool (exit 137).
 		const inFlightToolUses = new Set<string>();
@@ -762,11 +758,6 @@ export class ClaudeSessionManager implements SessionManager {
 		// Set on the first `result` that belongs to THIS turn (anything but a
 		// stale resume-prelude result — see `isStaleResumeNotificationResult`).
 		let ownResultSeen = false;
-		const clearBgDrainTimer = () => {
-			if (bgDrainTimer === null) return;
-			clearTimeout(bgDrainTimer);
-			bgDrainTimer = null;
-		};
 		const clearContinuationGraceTimer = () => {
 			if (continuationGraceTimer === null) return;
 			clearTimeout(continuationGraceTimer);
@@ -781,7 +772,6 @@ export class ClaudeSessionManager implements SessionManager {
 		const passthroughTerminalResult = (terminalResult: SDKMessage) => {
 			if (turnEnded) return false;
 			deferredCompletedResult = null;
-			clearBgDrainTimer();
 			clearContinuationGraceTimer();
 			emitter.passthrough(requestId, terminalResult);
 			const meta = buildClaudeStoredMeta(
@@ -801,15 +791,12 @@ export class ClaudeSessionManager implements SessionManager {
 			return passthroughTerminalResult(terminalResult);
 		};
 		// Armed when the pending count hits zero while a `completed` is deferred.
-		// The expected next step is the CLI re-invoking the main agent (assistant/
-		// user/stream messages, then a second terminal result) — any such message
-		// cancels this timer. If only system events trickle in (a task settled
-		// with no follow-up continuation), fire the fallback: replay the deferred
-		// `completed` and close, instead of hanging until the 20-min drain timeout.
+		// Main-agent activity invalidates that result. If no continuation
+		// arrives, replay it only after all tracked work has settled.
 		const armContinuationGraceTimer = () => {
 			if (continuationGraceTimer !== null || turnEnded) return;
 			if (!deferredCompletedResult || pendingBgTasks.size > 0) return;
-			if (continuationStarted || inFlightToolUses.size > 0) return;
+			if (inFlightToolUses.size > 0) return;
 			const graceMs = backgroundTaskContinuationGraceMs();
 			logger.info(
 				`[${requestId}] background tasks drained; awaiting agent continuation`,
@@ -818,14 +805,13 @@ export class ClaudeSessionManager implements SessionManager {
 			continuationGraceTimer = setTimeout(() => {
 				continuationGraceTimer = null;
 				if (turnEnded || pendingBgTasks.size > 0) return;
-				if (continuationStarted || inFlightToolUses.size > 0) return;
+				if (inFlightToolUses.size > 0) return;
 				if (this.turns.isAbortRequested(sessionId)) return;
 				logger.error(
 					`[${requestId}] no agent continuation after background drain; replaying deferred completed`,
 					{ graceMs },
 				);
-				bgDrainSettledByGrace = true;
-				passthroughDeferredCompletedIfReady();
+				if (!passthroughDeferredCompletedIfReady()) return;
 				try {
 					q.close();
 				} catch (closeErr) {
@@ -853,63 +839,23 @@ export class ClaudeSessionManager implements SessionManager {
 				}
 			}
 		};
-		const summarizePendingBgTasks = () =>
-			Array.from(pendingBgTasks.values())
-				.slice(0, 12)
-				.map((task) => ({
-					taskId: task.taskId,
-					taskType: task.taskType,
-					toolUseId: task.toolUseId,
-					description: task.description,
-					terminalStatus: task.terminalStatus,
-					ageMs: Date.now() - task.startedAt,
-				}));
-		const ensureBgDrainTimer = () => {
-			if (bgDrainTimer !== null) return;
-			const timeoutMs = backgroundTaskDrainTimeoutMs();
-			logger.info(
-				`[${requestId}] deferring completed result for pending background tasks`,
+		const reportInterruptedWork = (cause?: unknown) => {
+			const pendingTaskIds = [...pendingBgTasks.keys()].slice(0, 12);
+			const pending = pendingTaskIds.length
+				? ` Last known pending tasks (${pendingBgTasks.size} total): ${pendingTaskIds.join(", ")}.`
+				: "";
+			logger.error(
+				`[${requestId}] Claude stream ended during background work`,
 				{
-					timeoutMs,
-					pendingCount: pendingBgTasks.size,
-					pendingTasks: summarizePendingBgTasks(),
+					pendingTaskIds,
+					...(cause ? errorDetails(cause) : {}),
 				},
 			);
-			const onDrainTimeout = () => {
-				if (pendingBgTasks.size === 0 || this.turns.isAbortRequested(sessionId))
-					return;
-				// The agent is mid-tool (e.g. a long foreground command during a
-				// continuation): closing now would SIGKILL it. Check again later.
-				if (inFlightToolUses.size > 0) {
-					logger.info(
-						`[${requestId}] background drain timeout deferred: tool call in flight`,
-						{ inFlightCount: inFlightToolUses.size },
-					);
-					bgDrainTimer = setTimeout(onDrainTimeout, timeoutMs);
-					(bgDrainTimer as { unref?: () => void }).unref?.();
-					return;
-				}
-				bgDrainTimedOut = true;
-				logger.error(
-					`[${requestId}] background task drain timed out; closing Claude query`,
-					{
-						timeoutMs,
-						pendingCount: pendingBgTasks.size,
-						pendingTasks: summarizePendingBgTasks(),
-					},
-				);
-				try {
-					q.close();
-				} catch (closeErr) {
-					logger.error("Claude background drain timeout q.close() failed", {
-						requestId,
-						sessionId,
-						...errorDetails(closeErr),
-					});
-				}
-			};
-			bgDrainTimer = setTimeout(onDrainTimeout, timeoutMs);
-			(bgDrainTimer as { unref?: () => void }).unref?.();
+			emitter.error(
+				requestId,
+				`Claude disconnected during background work. Scheduled checks may have stopped. Verify any external jobs or rented machines before resuming.${pending}` +
+					(cause instanceof Error ? `\n\n${cause.message}` : ""),
+			);
 		};
 
 		try {
@@ -985,6 +931,9 @@ export class ClaudeSessionManager implements SessionManager {
 				// per turn) and do NOT end the turn — must intercept before the
 				// unconditional passthrough below.
 				if (isBackgroundPauseResult(message)) {
+					awaitingBackgroundResult = true;
+					clearContinuationGraceTimer();
+					deferredCompletedResult = null;
 					const meta = buildClaudeStoredMeta(
 						message,
 						model ?? "",
@@ -1003,11 +952,10 @@ export class ClaudeSessionManager implements SessionManager {
 				// the `background_tasks_changed` level set when the CLI sends it,
 				// else the older task_started/task_notification/task_updated edges.
 				if (message.type === "system") {
-					if (bgMembership.apply(message) === "added") {
+					const change = bgMembership.apply(message);
+					if (change !== "none") taskTracker.sync();
+					if (change === "added") {
 						clearContinuationGraceTimer();
-						// New background work: the next drain starts a fresh wait for
-						// a continuation.
-						continuationStarted = false;
 					}
 					// Last pending task settled while a `completed` sits deferred:
 					// keep draining (the CLI re-invokes the agent to synthesize and
@@ -1019,16 +967,13 @@ export class ClaudeSessionManager implements SessionManager {
 					message.type === "user" ||
 					message.type === "stream_event"
 				) {
-					// Continuation underway — the genuinely terminal result will
-					// follow (or the drain timeout / post-loop fallback catches it).
-					clearContinuationGraceTimer();
 					trackToolUses(message);
-					if (
-						deferredCompletedResult &&
-						pendingBgTasks.size === 0 &&
-						isContinuationEvidence(message)
-					) {
-						continuationStarted = true;
+					// The main agent can resume while sibling tasks are still live.
+					// Its previous result is stale even if another task starts or
+					// settles before the next result. Never replay it on grace or EOF.
+					if (deferredCompletedResult && isContinuationEvidence(message)) {
+						clearContinuationGraceTimer();
+						deferredCompletedResult = null;
 					}
 				}
 				// A `completed` result while background tasks are still pending is
@@ -1040,8 +985,12 @@ export class ClaudeSessionManager implements SessionManager {
 				// fall through to the terminal branch below.
 				if (isCompletedResult(message) && pendingBgTasks.size > 0) {
 					deferredCompletedResult = message;
-					continuationStarted = false;
-					ensureBgDrainTimer();
+					// A sleeping task and a lost notification look identical. Only
+					// membership changes or explicit Stop should end this wait.
+					awaitingBackgroundResult = true;
+					logger.info(`[${requestId}] waiting for background tasks`, {
+						pendingCount: pendingBgTasks.size,
+					});
 					const meta = buildClaudeStoredMeta(
 						message,
 						model ?? "",
@@ -1069,28 +1018,25 @@ export class ClaudeSessionManager implements SessionManager {
 				// would lose the card on finalize/persist/reload.
 				emitter.passthrough(requestId, message);
 			}
-			// Iterator ended naturally. If a deferred `completed` is still held
-			// with nothing pending (CLI exited without the expected continuation),
-			// deliver it so the pipeline still gets the turn's result.
-			if (!this.turns.isAbortRequested(sessionId)) {
-				passthroughDeferredCompletedIfReady();
-				endTurnOnce();
+			if (turnEnded || this.turns.isAbortRequested(sessionId)) return;
+			if (passthroughDeferredCompletedIfReady()) return;
+			if (awaitingBackgroundResult || pendingBgTasks.size > 0) {
+				reportInterruptedWork();
+				return;
 			}
+			endTurnOnce();
 		} catch (err) {
-			if (bgDrainTimedOut || bgDrainSettledByGrace) {
-				if (!this.turns.isAbortRequested(sessionId)) endTurnOnce();
+			if (turnEnded || this.turns.isAbortRequested(sessionId)) return;
+			if (awaitingBackgroundResult || pendingBgTasks.size > 0) {
+				reportInterruptedWork(err);
 				return;
 			}
 			if (isAbortError(err)) {
-				// stopSession already emitted `aborted` up front (see below) —
-				// don't double-emit when the iterator finally unwinds.
-				if (!this.turns.isAbortRequested(sessionId))
-					emitter.aborted(requestId, "user_requested");
+				emitter.aborted(requestId, "user_requested");
 				return;
 			}
 			throw err;
 		} finally {
-			clearBgDrainTimer();
 			clearContinuationGraceTimer();
 			// `abortController.abort()` alone leaves Node-level exit listeners,
 			// pending control/MCP promises, and the SDK's internal child handle
@@ -1629,6 +1575,8 @@ function isResultMessage(
  * be a queued notification echo), but a `tool_result` is.
  */
 function isContinuationEvidence(message: SDKMessage): boolean {
+	if ("parent_tool_use_id" in message && message.parent_tool_use_id)
+		return false;
 	if (message.type === "assistant" || message.type === "stream_event") {
 		return true;
 	}
@@ -1659,17 +1607,6 @@ function isCompletedResult(message: SDKMessage): boolean {
 		message.type === "result" &&
 		(message as { terminal_reason?: string }).terminal_reason === "completed"
 	);
-}
-
-function backgroundTaskDrainTimeoutMs(): number {
-	const raw = process.env[BACKGROUND_TASK_DRAIN_TIMEOUT_ENV];
-	if (raw) {
-		const parsed = Number(raw);
-		if (Number.isFinite(parsed) && parsed > 0) {
-			return parsed;
-		}
-	}
-	return BACKGROUND_TASK_DRAIN_TIMEOUT_MS;
 }
 
 function backgroundTaskContinuationGraceMs(): number {

@@ -171,6 +171,8 @@ export type AppSettings = {
 	/** Color preset applied when the effective mode is `dark`. */
 	darkTheme: ColorTheme;
 	notifications: boolean;
+	backgroundWarningHours: number;
+	backgroundAlertHours: number;
 	/** Sound effect to play with each desktop notification.
 	 *  `off` keeps notifications silent. */
 	notificationSound: NotificationSound;
@@ -309,6 +311,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	lightTheme: "default",
 	darkTheme: "default",
 	notifications: true,
+	backgroundWarningHours: 1,
+	backgroundAlertHours: 4,
 	notificationSound: "off",
 	terminalHoverExpansion: true,
 	enableTerminalMode: false,
@@ -483,6 +487,8 @@ export const SETTINGS_KEY_MAP: Record<
 	chatFontSize: "app.chat_font_size",
 	usePointerCursors: "app.use_pointer_cursors",
 	notifications: "app.notifications",
+	backgroundWarningHours: "app.background_warning_hours",
+	backgroundAlertHours: "app.background_alert_hours",
 	notificationSound: "app.notification_sound",
 	terminalHoverExpansion: "app.terminal_hover_expansion",
 	enableTerminalMode: "app.enable_terminal_mode",
@@ -928,6 +934,12 @@ export async function loadSettings(): Promise<AppSettings> {
 				raw[SETTINGS_KEY_MAP.notifications] !== undefined
 					? raw[SETTINGS_KEY_MAP.notifications] === "true"
 					: DEFAULT_SETTINGS.notifications,
+			backgroundWarningHours:
+				Number(raw[SETTINGS_KEY_MAP.backgroundWarningHours]) ||
+				DEFAULT_SETTINGS.backgroundWarningHours,
+			backgroundAlertHours:
+				Number(raw[SETTINGS_KEY_MAP.backgroundAlertHours]) ||
+				DEFAULT_SETTINGS.backgroundAlertHours,
 			notificationSound: (() => {
 				const v = raw[SETTINGS_KEY_MAP.notificationSound];
 				return VALID_NOTIFICATION_SOUNDS.includes(v as NotificationSound)

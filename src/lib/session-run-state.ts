@@ -7,6 +7,7 @@ export type SessionRunState = {
 	workspaceId: string | null;
 	phase: SessionRunPhase;
 	canStop: boolean;
+	backgroundTasks?: ActiveStreamSummary["backgroundTasks"];
 };
 
 export type SessionRunStateMap = Map<string, SessionRunState>;
@@ -30,6 +31,9 @@ export function buildSessionRunStates(
 			workspaceId: stream.workspaceId,
 			phase: "streaming",
 			canStop: true,
+			...(stream.backgroundTasks?.length
+				? { backgroundTasks: stream.backgroundTasks }
+				: {}),
 		});
 	}
 	if (pending && !next.has(pending.sessionId)) {

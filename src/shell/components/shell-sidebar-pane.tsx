@@ -8,6 +8,7 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { BackgroundTasks } from "@/features/background-tasks";
 import {
 	type ScriptsTab,
 	SidebarScriptButtons,
@@ -210,6 +211,7 @@ export function ShellSidebarPane({
 						</Tooltip>
 					</div>
 					<SidebarStats selectedWorkspaceId={selectedWorkspaceId} />
+					<BackgroundTasks />
 					<div className="flex shrink-0 items-center gap-1.5 border-t border-border/60 px-3 pb-2 pt-1.5">
 						<SettingsButton
 							onClick={onOpenSettings}

@@ -81,6 +81,11 @@ pub enum UiMutationEvent {
     /// `list_active_streams`. See `agents::streaming::active_streams` for
     /// the source of truth this notification mirrors.
     ActiveStreamsChanged,
+    BackgroundTasksInterrupted {
+        session_id: String,
+        workspace_id: Option<String>,
+        count: usize,
+    },
     /// A Terminal-Mode agent hook reported a working/idle transition. The
     /// ui-sync socket listener folds it into the active-stream registry (so the
     /// sidebar spinner treats it like any session) and re-broadcasts
@@ -199,6 +204,11 @@ mod tests {
                 prompt: "p".into(),
                 model_id: None,
                 permission_mode: None,
+            },
+            UiMutationEvent::BackgroundTasksInterrupted {
+                session_id: "s".into(),
+                workspace_id: Some("w".into()),
+                count: 2,
             },
             UiMutationEvent::ActiveStreamsChanged,
             UiMutationEvent::TerminalActivityChanged {

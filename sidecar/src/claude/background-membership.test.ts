@@ -16,9 +16,7 @@ let hangAfterScenario = false;
 let queryCloseCount = 0;
 let yielded = 0;
 const releases = new Set<() => void>();
-const ENV_DRAIN = "HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS";
 const ENV_GRACE = "HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS";
-const prevDrain = process.env[ENV_DRAIN];
 const prevGrace = process.env[ENV_GRACE];
 
 function makeQuery(
@@ -193,13 +191,8 @@ afterEach(() => {
 	hangAfterScenario = false;
 	queryCloseCount = 0;
 	yielded = 0;
-	for (const [k, v] of [
-		[ENV_DRAIN, prevDrain],
-		[ENV_GRACE, prevGrace],
-	] as const) {
-		if (v === undefined) delete process.env[k];
-		else process.env[k] = v;
-	}
+	if (prevGrace === undefined) delete process.env[ENV_GRACE];
+	else process.env[ENV_GRACE] = prevGrace;
 });
 
 describe("BackgroundTaskMembership", () => {
@@ -289,7 +282,6 @@ describe("ClaudeSessionManager with background_tasks_changed", () => {
 	});
 
 	test("task leaves the level with no bookends: grace replays the deferred completed", async () => {
-		process.env[ENV_DRAIN] = "60000";
 		process.env[ENV_GRACE] = "5";
 		hangAfterScenario = true;
 		scenario = [
@@ -309,7 +301,6 @@ describe("ClaudeSessionManager with background_tasks_changed", () => {
 	});
 
 	test("Stop during a level-held drain emits aborted, not end", async () => {
-		process.env[ENV_DRAIN] = "60000";
 		hangAfterScenario = true;
 		scenario = [level([{ id: "bg1" }]), completed("r-deferred")];
 		const spy = makeSpy();

@@ -500,6 +500,17 @@ for await (const line of rl) {
 			case "getContextUsage":
 				trackHandler(handleGetContextUsage(id, params));
 				break;
+			case "stopBackgroundTask":
+				trackHandler(
+					claudeManager
+						.stopBackgroundTask(
+							requireString(params, "sessionId"),
+							requireString(params, "handle"),
+						)
+						.then(() => emitter.pong(id))
+						.catch((err) => emitter.error(id, errorMessage(err))),
+				);
+				break;
 			case "stopSession":
 				await handleStopSession(id, params);
 				break;

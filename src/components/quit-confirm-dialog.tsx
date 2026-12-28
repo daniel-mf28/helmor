@@ -48,6 +48,9 @@ export function QuitConfirmDialog({
 	}, []);
 
 	const count = sessionRunStates.size;
+	const tasks = Array.from(sessionRunStates.values()).flatMap(
+		(s) => s.backgroundTasks ?? [],
+	);
 
 	return (
 		<ConfirmDialog
@@ -55,9 +58,24 @@ export function QuitConfirmDialog({
 			onOpenChange={setOpen}
 			title="quitHelmor"
 			description={
-				count === 1
-					? "there1TaskProgressQuittingNow"
-					: f("thereCountTasksProgressQuittingNow", { count })
+				tasks.length ? (
+					<>
+						Quitting interrupts running sessions and {tasks.length} Claude
+						background {tasks.length === 1 ? "task" : "tasks"}. External jobs
+						may keep running.
+						<span className="mt-2 block max-h-40 overflow-auto">
+							{tasks.map((task) => (
+								<span key={task.handle} className="block break-words">
+									• {task.description}
+								</span>
+							))}
+						</span>
+					</>
+				) : count === 1 ? (
+					"there1TaskProgressQuittingNow"
+				) : (
+					f("thereCountTasksProgressQuittingNow", { count })
+				)
 			}
 			confirmLabel="quitAnyway"
 			onConfirm={() => void handleQuit(true)}

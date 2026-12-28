@@ -1636,6 +1636,12 @@ export type UiMutationEvent =
 			permissionMode: string | null;
 	  }
 	| { type: "activeStreamsChanged" }
+	| {
+			type: "backgroundTasksInterrupted";
+			sessionId: string;
+			workspaceId: string | null;
+			count: number;
+	  }
 	| { type: "fastModeUnavailable"; sessionId: string; reason: string }
 	| { type: "terminalSessionIdle"; sessionId: string; workspaceId: string }
 	| {
@@ -3234,9 +3240,21 @@ export async function subscribeSessionStream(
 	};
 }
 
+export type BackgroundTaskSummary = {
+	handle: string;
+	taskId: string;
+	taskType: string;
+	description: string;
+	startedAt: number;
+};
+export function stopBackgroundTask(sessionId: string, handle: string) {
+	return invoke<void>("stop_background_task", { sessionId, handle });
+}
+
 /** UI projection of a registered, in-flight agent stream. Mirror of
  *  `agents::streaming::ActiveStreamSummary` on the Rust side. */
 export type ActiveStreamSummary = {
+	backgroundTasks?: BackgroundTaskSummary[];
 	sessionId: string;
 	workspaceId: string | null;
 	provider: string;

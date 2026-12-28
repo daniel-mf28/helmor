@@ -369,6 +369,7 @@ pub fn run() {
             agents::unsubscribe_session_stream,
             agents::stop_agent_stream,
             agents::list_active_streams,
+            commands::background_commands::stop_background_task,
             agents::steer_agent_stream,
             agents::respond_to_permission_request,
             agents::respond_to_user_input,

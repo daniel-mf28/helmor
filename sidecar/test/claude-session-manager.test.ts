@@ -1797,13 +1797,28 @@ describe("Claude full-fixture round-trip", () => {
 				emitter,
 			);
 
-			// The sidecar forwards every SDK event up to the first successful
-			// terminal result, optionally emits a derived `contextUsageUpdated`
-			// just before `end` (when the result carries usage data), then
-			// emits exactly one terminal `end`. Strip the derived event for
-			// the strict passthrough count.
+			// Sidebar snapshots travel outside the transcript. Assert both
+			// membership changes before checking the original stream verbatim.
+			const snapshots = captured.filter(
+				(e) => e.type === "background_snapshot",
+			);
+			expect(snapshots.map((e) => e.tasks)).toEqual(
+				fixture === "tool-use.jsonl"
+					? [
+							[
+								expect.objectContaining({
+									taskId: "task_1",
+									taskType: "local_agent",
+									handle: expect.any(String),
+								}),
+							],
+							[],
+						]
+					: [],
+			);
 			const passthroughs = captured.filter(
-				(e) => e.type !== "contextUsageUpdated",
+				(e) =>
+					e.type !== "contextUsageUpdated" && e.type !== "background_snapshot",
 			);
 			expect(passthroughs).toHaveLength(expectedMessages.length + 1);
 			expect(passthroughs[passthroughs.length - 1]).toEqual({

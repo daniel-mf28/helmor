@@ -10,6 +10,13 @@ import type { SettingsSection } from "@/features/settings/types";
 import type { WorkspaceMode } from "@/lib/api";
 
 export type ShellEvent =
+	| { type: "reveal-task-session"; sessionId: string; workspaceId: string }
+	| {
+			type: "backgroundTasksInterrupted";
+			sessionId: string;
+			workspaceId: string | null;
+			count: number;
+	  }
 	| {
 			type: "open-settings";
 			section?: SettingsSection;

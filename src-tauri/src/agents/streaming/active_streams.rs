@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveStreamHandle {
+    pub background_tasks: Vec<BackgroundTask>,
     pub request_id: String,
     pub sidecar_session_id: String,
     pub provider: String,
@@ -36,11 +37,22 @@ pub(crate) struct ActiveStreamHandle {
     pub workspace_id: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    handle: String,
+    task_id: String,
+    task_type: String,
+    description: String,
+    started_at: u64,
+}
+
 /// UI-facing projection of an active stream — the only fields the
 /// frontend needs to drive the abort button + busy badge.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveStreamSummary {
+    pub background_tasks: Vec<BackgroundTask>,
     pub session_id: String,
     pub workspace_id: Option<String>,
     pub provider: String,
@@ -75,10 +87,16 @@ impl ActiveStreams {
         true
     }
 
-    pub(super) fn unregister(&self, request_id: &str) {
+    pub(super) fn replace_tasks(&self, request_id: &str, tasks: Vec<BackgroundTask>) {
         if let Ok(mut map) = self.inner.lock() {
-            map.remove(request_id);
+            if let Some(stream) = map.get_mut(request_id) {
+                stream.background_tasks = tasks;
+            }
         }
+    }
+
+    pub(super) fn unregister(&self, request_id: &str) -> Option<ActiveStreamHandle> {
+        self.inner.lock().ok()?.remove(request_id)
     }
 
     /// Register/unregister a non-SDK stream (e.g. a Terminal session) keyed by
@@ -94,6 +112,7 @@ impl ActiveStreams {
     ) -> bool {
         if active {
             self.try_register_for_session(ActiveStreamHandle {
+                background_tasks: Vec::new(),
                 request_id: session_id.to_string(),
                 sidecar_session_id: String::new(),
                 provider: provider.to_string(),
@@ -136,6 +155,7 @@ impl ActiveStreams {
                 map.values()
                     .filter_map(|h| {
                         h.helmor_session_id.as_ref().map(|sid| ActiveStreamSummary {
+                            background_tasks: h.background_tasks.clone(),
                             session_id: sid.clone(),
                             workspace_id: h.workspace_id.clone(),
                             provider: h.provider.clone(),
@@ -236,12 +256,30 @@ mod tests {
 
     fn handle(request_id: &str, helmor_session_id: Option<&str>) -> ActiveStreamHandle {
         ActiveStreamHandle {
+            background_tasks: Vec::new(),
             request_id: request_id.to_string(),
             sidecar_session_id: format!("sidecar-{request_id}"),
             provider: "claude".to_string(),
             helmor_session_id: helmor_session_id.map(str::to_string),
             workspace_id: helmor_session_id.map(|sid| format!("ws-{sid}")),
         }
+    }
+
+    #[test]
+    fn background_tasks_follow_the_owning_request() {
+        let streams = ActiveStreams::new();
+        assert!(streams.try_register_for_session(handle("first", Some("s"))));
+        let tasks:Vec<BackgroundTask> = serde_json::from_value(serde_json::json!([{
+            "handle":"run","taskId":"timer","description":"sleep","startedAt":42,"taskType":"local_bash"
+        }])).unwrap();
+        streams.replace_tasks("first", tasks.clone());
+        assert_eq!(streams.snapshot_for_ui()[0].background_tasks, tasks);
+        streams.replace_tasks("first", vec![]);
+        assert!(streams.snapshot_for_ui()[0].background_tasks.is_empty());
+        streams.unregister("first");
+        assert!(streams.try_register_for_session(handle("second", Some("s"))));
+        streams.replace_tasks("first", tasks);
+        assert!(streams.snapshot_for_ui()[0].background_tasks.is_empty());
     }
 
     #[test]

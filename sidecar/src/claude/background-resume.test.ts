@@ -21,34 +21,25 @@ import type { SendMessageParams } from "../session-manager.js";
 // The mocked query() returns whatever the active scenario holds. A single
 // mocked binding (resolved at session-manager import time) reads this mutable
 // outer variable so each test can swap the SDK message stream.
-let scenario: SDKMessage[] = [];
+let scenario: (SDKMessage | Error)[] = [];
 let hangAfterScenario = false;
 let queryCloseCount = 0;
 const releaseHangingQueries = new Set<() => void>();
-const previousBgDrainTimeout = process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS;
 const previousContinuationGrace =
 	process.env.HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS;
-const LONG_BG_DRAIN_TIMEOUT_MS = "60000";
 
-function makeQuery(messages: SDKMessage[]) {
+function makeQuery(messages: (SDKMessage | Error)[]) {
 	let closed = false;
 	let releaseHang: (() => void) | null = null;
 	return {
 		async *[Symbol.asyncIterator]() {
 			for (const m of messages) {
 				if (closed) return;
+				if (m instanceof Error) throw m;
 				yield m;
 			}
 			if (hangAfterScenario && !closed) {
-				// The production drain timer is `.unref()`'d so a real 20-min drain
-				// can't block sidecar shutdown. That timer is what fires `q.close()`
-				// to release this hang. But an unref'd timer only fires while the
-				// event loop is otherwise kept alive — and once this iterator parks
-				// there is no other ref'd handle in user space. On macOS/Linux Bun
-				// the timer still fires; on Windows Bun it doesn't, wedging the whole
-				// `bun test` process until the CI job hits its 20-min timeout. Hold a
-				// ref'd heartbeat while parked so the drain timer fires deterministically
-				// on every platform; it's cleared the instant `close()` resolves us.
+				// Keep Bun alive on Windows while waiting for the unref'd grace timer.
 				const heartbeat = setInterval(() => {}, 1000);
 				try {
 					await new Promise<void>((resolve) => {
@@ -80,6 +71,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 interface EmitterSpy {
 	passthroughs: object[];
 	contextUsageUpdates: number;
+	errors: string[];
 	ends: number;
 	emitter: import("../emitter.js").SidecarEmitter;
 }
@@ -88,6 +80,7 @@ function makeSpyEmitter(): EmitterSpy {
 	const spy: EmitterSpy = {
 		passthroughs: [],
 		contextUsageUpdates: 0,
+		errors: [],
 		ends: 0,
 		emitter: undefined as unknown as import("../emitter.js").SidecarEmitter,
 	};
@@ -105,6 +98,9 @@ function makeSpyEmitter(): EmitterSpy {
 					return () => {
 						spy.contextUsageUpdates += 1;
 					};
+				}
+				if (prop === "error") {
+					return (_id: string, message: string) => spy.errors.push(message);
 				}
 				if (prop === "end") {
 					return () => {
@@ -210,11 +206,6 @@ afterEach(() => {
 	scenario = [];
 	hangAfterScenario = false;
 	queryCloseCount = 0;
-	if (previousBgDrainTimeout === undefined) {
-		delete process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS;
-	} else {
-		process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS = previousBgDrainTimeout;
-	}
 	if (previousContinuationGrace === undefined) {
 		delete process.env.HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS;
 	} else {
@@ -285,17 +276,15 @@ describe("ClaudeSessionManager backgrounded-task resume (#891)", () => {
 		expect(spy.contextUsageUpdates).toBeGreaterThanOrEqual(2);
 	});
 
-	test("if the SDK closes after a pause, the post-loop end still fires", async () => {
-		// Safe-fallback: an older/future SDK could end the iterator right after
-		// the pause instead of resuming. The loop exits naturally and the
-		// post-loop end fires — no hang, no lost terminal event.
+	test("SDK closing after a pause reports interrupted monitoring", async () => {
 		scenario = [assistant("starting"), result("background_requested")];
 		const spy = makeSpyEmitter();
 		const manager = new ClaudeSessionManager();
 
 		await manager.sendMessage("req-2", baseParams(), spy.emitter);
 
-		expect(spy.ends).toBe(1);
+		expect(spy.ends).toBe(0);
+		expect(spy.errors).toHaveLength(1);
 		const passedReasons = spy.passthroughs
 			.map((m) => (m as { terminal_reason?: string }).terminal_reason)
 			.filter(Boolean);
@@ -411,7 +400,7 @@ describe("ClaudeSessionManager run_in_background drain (completed with pending b
 		expect(notifs).toHaveLength(3);
 	});
 
-	test("safe fallback: SDK ends the iterator before the notification arrives", async () => {
+	test("reports an interruption when SDK ends the iterator before the notification arrives", async () => {
 		scenario = [
 			assistant("dispatching"),
 			taskStarted("bg1"),
@@ -424,28 +413,33 @@ describe("ClaudeSessionManager run_in_background drain (completed with pending b
 			spy.emitter,
 		);
 
-		// Loop exits naturally → post-loop end fires once; no hang, no double end.
-		expect(spy.ends).toBe(1);
-		expect(completedResultCount(spy)).toBe(0); // deferred, never reached pipeline
+		expect(spy.ends).toBe(0);
+		expect(spy.errors).toHaveLength(1);
+		expect(spy.errors[0]).toContain("Scheduled checks may have stopped");
+		expect(spy.errors[0]).toContain("bg1");
+		expect(completedResultCount(spy)).toBe(0);
+		expect(queryCloseCount).toBe(1);
 	});
 
-	test("forces end after the background drain timeout if a pending task never notifies", async () => {
-		process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS = "5";
-		hangAfterScenario = true;
+	test("unexpected SDK abort during a continuation reports the failure and discards stale success", async () => {
 		scenario = [
-			assistant("dispatching"),
 			taskStarted("bg1"),
-			result("completed"), // deferred; query then stays open forever
+			result("completed"),
+			taskNotification("bg1"),
+			assistant("checking"),
+			new Error("process aborted with exit code 137"),
 		];
 		const spy = makeSpyEmitter();
 		await new ClaudeSessionManager().sendMessage(
-			"req-bg-timeout",
+			"req-bg-disconnect",
 			baseParams(),
 			spy.emitter,
 		);
-
-		expect(spy.ends).toBe(1);
+		expect(spy.errors).toHaveLength(1);
+		expect(spy.errors[0]).toContain("exit code 137");
+		expect(spy.ends).toBe(0);
 		expect(completedResultCount(spy)).toBe(0);
+		expect(queryCloseCount).toBe(1);
 	});
 
 	test("error terminal is NOT deferred even with a bg task pending", async () => {
@@ -469,7 +463,6 @@ describe("ClaudeSessionManager run_in_background drain (completed with pending b
 	});
 
 	test("grace fallback: notification drains the last task but NO continuation ever arrives — deferred completed is replayed after the grace", async () => {
-		process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS = LONG_BG_DRAIN_TIMEOUT_MS;
 		process.env.HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS = "5";
 		hangAfterScenario = true;
 		scenario = [
@@ -499,7 +492,6 @@ describe("ClaudeSessionManager run_in_background drain (completed with pending b
 	});
 
 	test("grace fallback: killed task_updated drains the last pending task without notification or continuation", async () => {
-		process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS = LONG_BG_DRAIN_TIMEOUT_MS;
 		process.env.HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS = "5";
 		hangAfterScenario = true;
 		scenario = [
@@ -529,7 +521,6 @@ describe("ClaudeSessionManager run_in_background drain (completed with pending b
 	});
 
 	test("system-only drips after the drain do NOT cancel the grace fallback", async () => {
-		process.env.HELMOR_CLAUDE_BG_DRAIN_TIMEOUT_MS = LONG_BG_DRAIN_TIMEOUT_MS;
 		process.env.HELMOR_CLAUDE_BG_CONTINUATION_GRACE_MS = "5";
 		hangAfterScenario = true;
 		scenario = [
